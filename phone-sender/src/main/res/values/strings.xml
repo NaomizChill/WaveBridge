@@ -202,4 +202,7 @@
     <string name="phone_volume_a11y_status_on">Accessibility volume service: enabled (active in other players)</string>
     <string name="phone_volume_a11y_status_off">Accessibility volume service: off (needed inside other playing apps)</string>
     <string name="phone_volume_a11y_settings">Configure</string>
+    <string name="phone_support_title">Support project</string>
+    <string name="phone_support_subtitle">Support development on Boosty</string>
+    <string name="phone_support_no_browser">No browser app available to open Boosty</string>
 </resources>

@@ -1,9 +1,19 @@
 package com.ilya.tvstream.sender
 
+import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
+import androidx.test.core.app.ApplicationProvider
+import org.robolectric.Shadows
+import org.robolectric.shadows.ShadowToast
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -1240,5 +1250,86 @@ class PhoneComposeScreensTest {
         val durLayout = layoutForText("03:30")
         assertEquals("tnum", durLayout.layoutInput.style.fontFeatureSettings)
         assertEquals(customFamily, durLayout.layoutInput.style.fontFamily)
+    }
+
+    @Test
+    fun supportCardDisplaysVoluntaryBoostyCopyAndOpensDonationUrl() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val shadowApp = Shadows.shadowOf(app)
+        while (shadowApp.nextStartedActivity != null) {
+            // Drain any unrelated prior activity starts in this Robolectric test.
+        }
+
+        composeRule.setContent {
+            SenderHomeScreen(
+                state = PhoneSenderUiState(),
+                onStartStreaming = {},
+                onReturnToPhone = {},
+                onToggleMediaPlayback = {},
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = {},
+                onLatencyProfileChanged = {},
+                onBitrateChanged = {},
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onOpenPermissionsSheet = {},
+                onOpenDiagnosticsSheet = {}
+            )
+        }
+
+        composeRule.onNodeWithTag("phone_support_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Поддержать проект").assertIsDisplayed()
+        composeRule.onNodeWithText("Поддержать разработку на Boosty").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("phone_support_button").performClick()
+
+        val startedIntent = shadowApp.nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, startedIntent?.action)
+        assertEquals(Uri.parse("https://boosty.to/naomizchill/donate"), startedIntent?.data)
+    }
+
+    @Test
+    fun supportCardHandlesMissingBrowserWithoutCrashing() {
+        composeRule.setContent {
+            val baseContext = LocalContext.current
+            val failingContext = object : ContextWrapper(baseContext) {
+                override fun startActivity(intent: Intent) {
+                    throw ActivityNotFoundException("No browser installed")
+                }
+            }
+            CompositionLocalProvider(LocalContext provides failingContext) {
+                SenderHomeScreen(
+                    state = PhoneSenderUiState(),
+                    onStartStreaming = {},
+                    onReturnToPhone = {},
+                    onToggleMediaPlayback = {},
+                    onSkipNext = {},
+                    onSkipPrevious = {},
+                    onSelectTarget = {},
+                    onManualLanChanged = {},
+                    onCaptureModeChanged = {},
+                    onRequestShizukuPermission = {},
+                    onTransportPrefChanged = {},
+                    onLatencyProfileChanged = {},
+                    onBitrateChanged = {},
+                    onSelectEqPreset = {},
+                    onNightDrcChanged = {},
+                    onLoudnessChanged = {},
+                    onPauseOnCallChanged = {},
+                    onOpenPermissionsSheet = {},
+                    onOpenDiagnosticsSheet = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("phone_support_button").performScrollTo().performClick()
+        assertEquals("Нет браузера для открытия страницы Boosty", ShadowToast.getTextOfLatestToast())
     }
 }

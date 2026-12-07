@@ -9,7 +9,7 @@ WaveBridge передаёт системный звук с Android-телефо�
 [![Kotlin 2.2 · Compose](https://img.shields.io/badge/Kotlin-2.2%20%C2%B7%20Compose-7F52FF?logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![License Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 
-Статус: первый публичный релиз `v1.0.0`, проект поддерживается, проверен вживую на Pixel 9 Pro и приставке RockTek RT-G2 Next (Android TV 14). WaveBridge передаёт только аудио и метаданные воспроизведения и не дублирует экран (для видео и экрана подходит Google Cast). История изменений ведётся в [CHANGELOG.md](CHANGELOG.md) (на английском).
+Статус: первый публичный релиз `v1.0.0`, проект поддерживается, проверен вживую на Pixel 9 Pro и приставке RockTek RT-G2 Next (Android TV 14). WaveBridge передаёт только звук и метаданные воспроизведения и не дублирует экран (для трансляции видео подходит Google Cast). История изменений ведётся в [CHANGELOG.md](CHANGELOG.md) (на английском).
 
 ## Зачем WaveBridge вместо обычного Bluetooth или Google Cast
 
@@ -122,3 +122,7 @@ flowchart LR
 ## Лицензия
 
 Код WaveBridge распространяется под лицензией [Apache License 2.0](LICENSE).
+
+## Поддержать проект
+
+WaveBridge полностью бесплатен и открыт под лицензией Apache 2.0: все функции доступны на GitHub без платных версий и подписок. Если приложение пригодилось, можно отправить разовый донат в знак благодарности через [Boosty](https://boosty.to/naomizchill/donate) (принимает карты РФ и зарубежные банки). Это добровольная поддержка автора без бонусов и обязательств.

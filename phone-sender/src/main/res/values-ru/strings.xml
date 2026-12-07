@@ -202,4 +202,7 @@
     <string name="phone_volume_a11y_status_on">Спец. возможности (громкость поверх плееров): Вкл</string>
     <string name="phone_volume_a11y_status_off">Спец. возможности: Выкл (нужны для перехвата поверх других плееров)</string>
     <string name="phone_volume_a11y_settings">Настроить</string>
+    <string name="phone_support_title">Поддержать проект</string>
+    <string name="phone_support_subtitle">Поддержать разработку на Boosty</string>
+    <string name="phone_support_no_browser">Нет браузера для открытия страницы Boosty</string>
 </resources>

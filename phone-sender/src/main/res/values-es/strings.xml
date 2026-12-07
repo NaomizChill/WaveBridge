@@ -202,4 +202,7 @@
     <string name="phone_volume_a11y_status_on">Servicio de volumen (Accesibilidad): Activado</string>
     <string name="phone_volume_a11y_status_off">Accesibilidad para volumen: Desactivado (necesario en otras apps)</string>
     <string name="phone_volume_a11y_settings">Configurar</string>
+    <string name="phone_support_title">Apoyar el proyecto</string>
+    <string name="phone_support_subtitle">Apoyar el desarrollo en Boosty</string>
+    <string name="phone_support_no_browser">No hay navegador disponible para abrir Boosty</string>
 </resources>

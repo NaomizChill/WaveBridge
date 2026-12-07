@@ -9,7 +9,7 @@ WaveBridge streams Android phone system audio, album artwork, synchronized lyric
 [![Kotlin 2.2 · Compose](https://img.shields.io/badge/Kotlin-2.2%20%C2%B7%20Compose-7F52FF?logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![License Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 
-Status: initial `v1.0.0` release, actively maintained, verified on Pixel 9 Pro and RockTek RT-G2 Next (Android TV 14). WaveBridge streams audio and media metadata only; it does not mirror screen video (use Google Cast for video casting). Release history is in [CHANGELOG.md](CHANGELOG.md).
+Status: initial `v1.0.0` release, actively maintained, verified on Pixel 9 Pro and RockTek RT-G2 Next (Android TV 14). WaveBridge streams audio and media metadata only; use Google Cast if you need screen or video casting. Release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Why WaveBridge instead of Bluetooth Audio or Google Cast
 
@@ -49,7 +49,7 @@ Generate JaCoCo coverage reports across all three modules:
 
 Both `:phone-sender:assembleRelease` and `:tv-receiver:assembleRelease` require a persistent release signing key so future releases install over existing apps and keep permissions, Accessibility settings, and trusted-device pairing intact.
 
-1. Generate or point to an external `.keystore` file outside the repository, then copy [keystore.properties.example](keystore.properties.example) to `keystore.properties` (gitignored) and fill in `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`. CI builds can instead supply `WAVEBRIDGE_KEYSTORE_PATH`, `WAVEBRIDGE_KEYSTORE_PASSWORD`, `WAVEBRIDGE_KEY_ALIAS`, and `WAVEBRIDGE_KEY_PASSWORD` environment variables.
+1. Generate or point to a `.keystore` file outside the repository, then copy [keystore.properties.example](keystore.properties.example) to `keystore.properties` (gitignored) and fill in `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`. CI builds can instead supply `WAVEBRIDGE_KEYSTORE_PATH`, `WAVEBRIDGE_KEYSTORE_PASSWORD`, `WAVEBRIDGE_KEY_ALIAS`, and `WAVEBRIDGE_KEY_PASSWORD` environment variables.
 2. Build both signed release APKs:
 
 ```bash
@@ -116,3 +116,7 @@ Playback and control details:
 ## License
 
 WaveBridge is licensed under the [Apache License 2.0](LICENSE).
+
+## Support
+
+WaveBridge is free and open-source under the Apache 2.0 license, with all features available on GitHub and no paid tiers or subscriptions. If the app is useful to you, you can leave a one-time thank-you tip on [Boosty](https://boosty.to/naomizchill/donate) (accepts Russian and international cards). Tips are purely voluntary and come with no perks or obligations.

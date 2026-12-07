@@ -202,4 +202,7 @@
     <string name="phone_volume_a11y_status_on">无障碍音量服务：已启用（可在其他播放器上调节）</string>
     <string name="phone_volume_a11y_status_off">无障碍音量服务：未启用（在其他播放应用中需要开启）</string>
     <string name="phone_volume_a11y_settings">去设置</string>
+    <string name="phone_support_title">支持项目开发</string>
+    <string name="phone_support_subtitle">在 Boosty 上支持项目开发</string>
+    <string name="phone_support_no_browser">未找到可用于打开 Boosty 的浏览器</string>
 </resources>
