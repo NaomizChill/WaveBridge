@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WaveBridge</string>
+    <string name="phone_subtitle_connected">已连接至 %1$s</string>
+    <string name="phone_subtitle_ready">手机音频推流至电视</string>
+    <string name="phone_action_start_stream">开启电视音频投送</string>
+    <string name="phone_action_return_phone">切回手机播放</string>
+    <string name="phone_action_setup_permissions">授权以开始投送</string>
+    <string name="phone_chip_permissions">权限 (%1$d)</string>
+    <string name="phone_chip_diagnostics">状态诊断</string>
+    <string name="phone_action_allow">允许</string>
+    <string name="phone_action_close">关闭</string>
+    <string name="phone_action_grant">授予</string>
+    <string name="phone_action_open_settings">设置</string>
+    <string name="phone_notif_listener_banner">请开启 WaveBridge 的通知使用权，以同步专辑封面并在电视端控制播放。</string>
+
+    <string name="phone_now_playing_empty">等待手机上的活跃播放器</string>
+    <string name="phone_media_kind_video">视频</string>
+    <string name="phone_media_kind_music">音乐</string>
+    <string name="phone_media_kind_podcast">播客</string>
+    <string name="phone_cd_previous">上一首</string>
+    <string name="phone_cd_play_pause">播放 / 暂停</string>
+    <string name="phone_cd_next">下一首</string>
+    <string name="phone_timeline_live">直播</string>
+
+    <string name="phone_lyrics_toggle">歌词 (%1$s)</string>
+    <string name="phone_lyrics_autofetch">LRCLIB 自动匹配</string>
+    <string name="phone_lyrics_status_sync">同步</string>
+    <string name="phone_lyrics_status_plain">纯文本</string>
+    <string name="phone_lyrics_status_loading">搜索中…</string>
+    <string name="phone_lyrics_status_not_found">无</string>
+    <string name="phone_lyrics_status_error">失败</string>
+    <string name="phone_lyrics_status_ready">就绪</string>
+    <string name="phone_lyrics_status_off">关闭</string>
+    <string name="phone_lyrics_loading_body">正在从 LRCLIB 搜索歌词…</string>
+    <string name="phone_lyrics_not_found_body">未找到当前曲目的歌词。</string>
+    <string name="phone_lyrics_error_body">无法加载歌词（LRCLIB 网络错误）。</string>
+    <string name="phone_lyrics_retry">重试</string>
+    <string name="phone_lyrics_waiting_on">等待歌词…</string>
+    <string name="phone_lyrics_waiting_off">LRCLIB 自动获取已关闭。开启右侧开关即可拉取歌词。</string>
+
+    <string name="phone_volume_section_title">电视输出音量</string>
+    <string name="phone_volume_mode_stream">音频流（光纤适用）</string>
+    <string name="phone_volume_mode_system">系统音量（CEC）</string>
+    <string name="phone_volume_fixed_notice">该电视系统音量为固定输出，光纤或外置功放请使用“音频流”模式。</string>
+    <string name="phone_volume_bg_keys_label">后台及熄屏时用音量键控制电视</string>
+    <string name="phone_volume_mp_limitation_note">提示：MediaProjection 模式下手机本地仍在出声；在桌面或暂停时音量键可遥控电视，而在正在播放的前台应用内系统仍优先调节本地音量（启用 Shizuku 可静音手机）。</string>
+    <string name="phone_volume_muted">已静音</string>
+    <string name="phone_cd_mute_toggle">静音开关</string>
+
+    <string name="phone_section_target_tv">电视接收端</string>
+    <string name="phone_target_none">未发现已配对电视。请在下方填写电视 IPv4 地址或开启蓝牙。</string>
+    <string name="phone_label_lan_ipv4">电视局域网 IPv4 地址</string>
+    <string name="phone_placeholder_lan_ipv4">例如 192.168.1.10</string>
+
+    <string name="phone_section_capture_mode">音频采集方式</string>
+    <string name="phone_capture_projection">MediaProjection</string>
+    <string name="phone_capture_projection_desc">手机与电视同步发声</string>
+    <string name="phone_capture_shizuku">Shizuku（静音推流）</string>
+    <string name="phone_capture_shizuku_desc">推流期间静音手机扬声器</string>
+    <string name="phone_shizuku_grant_action">授权 Shizuku</string>
+
+    <string name="phone_section_transport">传输与延迟</string>
+    <string name="phone_transport_auto">自动（局域网优先）</string>
+    <string name="phone_transport_bt">仅蓝牙</string>
+    <string name="phone_transport_lan">仅局域网</string>
+    <string name="phone_profile_music">音乐模式 (~160 ms)</string>
+    <string name="phone_profile_video">视频模式 (音画同步)</string>
+    <string name="phone_label_opus_bitrate">Opus 码率：%1$d kbps</string>
+
+    <string name="phone_section_sound_calls">音效与通话保护</string>
+    <string name="phone_eq_original">原声</string>
+    <string name="phone_eq_warm_bass">温暖低音</string>
+    <string name="phone_eq_voice">清晰人声</string>
+    <string name="phone_eq_night">夜间模式</string>
+    <string name="phone_switch_night_drc">夜间动态压缩 (DRC)</string>
+    <string name="phone_switch_loudness">等响度补偿 (Loudness)</string>
+    <string name="phone_switch_pause_call">来电时自动暂停推流</string>
+    <string name="phone_switch_auto_dnd">推流期间自动开启勿扰模式</string>
+    <string name="phone_auto_dnd_grant_hint">请授予勿扰权限，以便 WaveBridge 在推流期间启用系统优先勿扰规则。</string>
+    <string name="phone_shizuku_mmap_hint">检测到播放器正在播放但 Shizuku 捕获到静音（可能触发了 AudioMmapOut 直出通道）。建议切回 MediaProjection 或关闭播放器直出模式。</string>
+
+    <string name="phone_perm_sheet_title">权限与授权状态</string>
+    <string name="phone_perm_mic">麦克风 (RECORD_AUDIO)</string>
+    <string name="phone_perm_mic_desc">Android 系统采集内部播放音频必需。</string>
+    <string name="phone_perm_bt">蓝牙 / 附近设备</string>
+    <string name="phone_perm_bt_desc">用于通过蓝牙查找和连接电视接收端。</string>
+    <string name="phone_perm_notif">通知权限</string>
+    <string name="phone_perm_notif_desc">保持后台推流服务稳定运行。</string>
+    <string name="phone_perm_nl">通知使用权</string>
+    <string name="phone_perm_nl_desc">用于同步封面、歌名并响应远端媒体控制。</string>
+    <string name="phone_perm_battery">电池无限制</string>
+    <string name="phone_perm_battery_desc">避免熄屏听歌时系统休眠断流。</string>
+
+    <string name="phone_diag_sheet_title">推流实时诊断</string>
+    <string name="phone_diag_transport">传输链路</string>
+    <string name="phone_diag_codec">音频编码</string>
+    <string name="phone_diag_bitrate">码率</string>
+    <string name="phone_diag_rtt">网络 RTT</string>
+    <string name="phone_diag_buffer">电视缓冲</string>
+    <string name="phone_diag_drops">丢帧/延时丢弃</string>
+    <string name="phone_diag_capture">采集模式</string>
+    <string name="phone_diag_shizuku">Shizuku</string>
+
+    <string name="phone_shortcut_short">推流到电视</string>
+    <string name="phone_shortcut_long">使用 WaveBridge 投送声音到电视</string>
+    <string name="phone_tile_label">音频到电视</string>
+    <string name="phone_nl_label">WaveBridge 播放器元数据</string>
+
+    <string name="phone_action_pause">暂停</string>
+    <string name="phone_action_play">播放</string>
+    <string name="phone_action_open_arrow">打开 ›</string>
+    <string name="phone_action_done">完成</string>
+    <string name="phone_badge_ok">已授权</string>
+    <string name="phone_badge_reconnecting">重连中…</string>
+    <string name="phone_badge_live_transport">推流中 • %1$s</string>
+    <string name="phone_badge_ready">就绪</string>
+    <string name="phone_hero_codec_rtt">%1$s • %2$d ms</string>
+    <string name="phone_status_ready">准备就绪</string>
+    <string name="phone_status_connecting">正在连接 %1$s…</string>
+    <string name="phone_status_connected">已连接至 %1$s</string>
+    <string name="phone_status_returned_to_phone">已切回手机扬声器</string>
+    <string name="phone_status_projection_stopped">系统停止了屏幕与音频采集</string>
+    <string name="phone_status_projection_failed">未能获取 MediaProjection 授权</string>
+    <string name="phone_status_shizuku_switched">Shizuku 未响应，已切换至 MediaProjection，请点击开启电视音频投送</string>
+    <string name="phone_status_shizuku_loopback_failed">Shizuku 环回不可用，已切换至 MediaProjection</string>
+    <string name="phone_status_switched_mp">已切换为 MediaProjection，请点击开启电视音频投送</string>
+    <string name="phone_status_invalid_lan_ip">请输入有效的接收端 IPv4 地址</string>
+    <string name="phone_err_invalid_lan_ip">仅局域网模式的 IPv4 无效或为空</string>
+    <string name="phone_status_standby_waiting">等待电视端（当前占用：%1$s）</string>
+    <string name="phone_status_another_device">其他设备</string>
+    <string name="phone_status_disconnected">已断开</string>
+    <string name="phone_status_reconnect_timeout">重连超时 (60s)</string>
+    <string name="phone_status_searching_receiver">正在搜索电视接收端…（第 %1$d 次）</string>
+    <string name="phone_status_preempted">已切换至其他手机</string>
+    <string name="phone_status_denied_tv">电视端拒绝了连接</string>
+    <string name="phone_status_closed">连接已关闭</string>
+
+    <string name="phone_shizuku_card_title">静音手机模式 (Shizuku)</string>
+    <string name="phone_shizuku_desc_granted">Shizuku 已激活并授权，推流时静音手机扬声器</string>
+    <string name="phone_shizuku_desc_need_perm">Shizuku 正在运行，点击请求授权</string>
+    <string name="phone_shizuku_desc_optional">可选：通过 shell 静默环回采集；失败可切回 MediaProjection</string>
+    <string name="phone_shizuku_status_active">已激活（静音手机）</string>
+    <string name="phone_shizuku_status_connect_failed">Shizuku 用户服务连接失败</string>
+    <string name="phone_shizuku_err_fallback">Shizuku 服务未连接，已切回 MediaProjection</string>
+    <string name="phone_capture_label_mp">MediaProjection（手机与电视同步）</string>
+    <string name="phone_capture_label_shizuku">Shizuku（静音手机）</string>
+
+    <string name="phone_section_latency_profile">延迟模式</string>
+    <string name="phone_section_transport_mode">传输方式</string>
+    <string name="phone_section_eq_night">均衡器与夜间模式</string>
+    <string name="phone_perm_checklist_title">权限检查与诊断</string>
+    <string name="phone_perm_checklist_ready">核心权限已就绪（可选建议：%1$d）</string>
+    <string name="phone_perm_checklist_missing">需要配置（缺 %1$d 项必需）</string>
+    <string name="phone_active_stream_fallback">正在播放媒体</string>
+    <string name="phone_diag_not_connected">未连接</string>
+    <string name="phone_diag_unchecked">未检查</string>
+    <string name="phone_diag_idle">待机</string>
+    <string name="phone_diag_value_ms">%1$d ms</string>
+    <string name="phone_diag_last_error">最近事件：%1$s</string>
+
+    <string name="phone_perm_sheet_header">权限与后台运行</string>
+    <string name="phone_perm_row_mic">麦克风（系统内部音频采集）</string>
+    <string name="phone_perm_row_bt">蓝牙 / 附近设备</string>
+    <string name="phone_perm_row_notif">通知栏状态通知</string>
+    <string name="phone_perm_row_nl">通知使用权（封面与控制）</string>
+    <string name="phone_perm_row_shizuku">Shizuku（静音模式，可选）</string>
+    <string name="phone_perm_row_battery">电池无限制</string>
+    <string name="phone_perm_open_app_info">打开应用信息（用于 ⋮ 菜单）</string>
+    <string name="phone_restricted_guide">若 Android 13+ 因“受限设置”禁止开启通知使用权或无障碍服务：1) 在对应列表中点击一次 WaveBridge 并关闭弹窗；2) 打开系统设置 -> 应用 -> WaveBridge -> 右上角 ⋮ -> 允许受限设置；3) 返回并开启开关。</string>
+
+    <string name="phone_readiness_core_mic">麦克风 (RECORD_AUDIO，Android 采集内部音频必需)</string>
+    <string name="phone_readiness_core_bt">蓝牙 / 附近设备</string>
+    <string name="phone_readiness_core_shizuku">Shizuku 权限（或切换至 MediaProjection）</string>
+    <string name="phone_readiness_rec_nl">通知使用权（同步歌名、封面与电视遥控）</string>
+    <string name="phone_readiness_rec_battery">无限制后台电池（防止熄屏断流）</string>
+    <string name="phone_readiness_rec_notif">通知权限（快捷停止按钮）</string>
+
+    <string name="phone_notif_channel_name">WaveBridge 电视推流</string>
+    <string name="phone_notif_title_reconnecting">正在重连 %1$s…</string>
+    <string name="phone_notif_title_active">正在推流 • %1$s</string>
+    <string name="phone_toast_record_audio_required">请在 WaveBridge 中授予麦克风权限 (RECORD_AUDIO)</string>
+
+    <string name="phone_err_capture_unavailable">AudioPlaybackCapture 不可用：%1$s</string>
+    <string name="phone_err_capture_uninit">AudioPlaybackCapture 未初始化（请检查 RECORD_AUDIO 权限）</string>
+    <string name="phone_err_capture_interrupted">音频采集被系统中断（代码 %1$d）</string>
+    <string name="phone_err_capture_generic">采集错误：%1$s</string>
+    <string name="phone_err_shizuku_closed">Shizuku 通道已关闭</string>
+    <string name="phone_err_shizuku_bad_packet">无效的 Shizuku 数据包 (%1$d)</string>
+    <string name="phone_err_shizuku_pipe_error">Shizuku 通道已关闭：%1$s</string>
+    <string name="phone_lyrics_offset_minus">−0.5秒</string>
+    <string name="phone_lyrics_offset_plus">+0.5秒</string>
+    <string name="phone_lyrics_offset_value">%1$s秒</string>
+    <string name="phone_shizuku_mmap_reacquire">重新捕获音频流</string>
+    <string name="phone_shizuku_mmap_reacquiring">正在重新捕获…</string>
+    <string name="phone_bitrate_lossless">Lossless (PCM)</string>
+    <string name="phone_label_lossless_bitrate">音质：Lossless (PCM, 48 kHz 16-bit)</string>
+    <string name="phone_label_lossless_bt_fallback">Lossless (PCM) → Opus %1$dk（蓝牙自动回退）</string>
+    <string name="phone_a11y_volume_label">WaveBridge 遥控音量键</string>
+    <string name="phone_a11y_volume_description">仅在 WaveBridge 串流且开启后台音量键时将实体音量键转发至电视接收端。不读取任何屏幕内容。</string>
+    <string name="phone_perm_row_a11y_volume">无障碍服务：在其他应用上接管实体音量键</string>
+    <string name="phone_volume_a11y_status_on">无障碍音量服务：已启用（可在其他播放器上调节）</string>
+    <string name="phone_volume_a11y_status_off">无障碍音量服务：未启用（在其他播放应用中需要开启）</string>
+    <string name="phone_volume_a11y_settings">去设置</string>
+</resources>

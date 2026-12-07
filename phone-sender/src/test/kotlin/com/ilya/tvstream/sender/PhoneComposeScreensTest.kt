@@ -1,0 +1,1244 @@
+package com.ilya.tvstream.sender
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertRangeInfoEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.moveTo
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.up
+import androidx.compose.ui.unit.dp
+import com.ilya.tvstream.shared.protocol.LyricsLine
+import com.ilya.tvstream.shared.protocol.LyricsPayload
+import com.ilya.tvstream.shared.protocol.LyricsStatus
+import com.ilya.tvstream.sender.service.CaptureModePreference
+import com.ilya.tvstream.sender.service.PairedTvTarget
+import com.ilya.tvstream.sender.service.PhoneDiagnosticsUi
+import com.ilya.tvstream.sender.service.PhoneSenderUiState
+import com.ilya.tvstream.sender.service.TransportPreference
+import com.ilya.tvstream.sender.ui.DiagnosticsDialog
+import com.ilya.tvstream.sender.ui.NowPlayingTimeline
+import com.ilya.tvstream.sender.ui.PermissionsOnboardingDialog
+import com.ilya.tvstream.sender.ui.SenderHomeIdlePreview
+import com.ilya.tvstream.sender.ui.SenderHomePermissionsRequiredPreview
+import com.ilya.tvstream.sender.ui.SenderHomeScreen
+import com.ilya.tvstream.sender.ui.SenderHomeStreamingPreview
+import com.ilya.tvstream.sender.ui.SenderWavyProgressBar
+import com.ilya.tvstream.shared.protocol.EqPreset
+import com.ilya.tvstream.shared.protocol.LatencyProfile
+import com.ilya.tvstream.shared.protocol.MediaKind
+import com.ilya.tvstream.shared.protocol.NowPlayingPayload
+import com.ilya.tvstream.shared.protocol.TvVolumeMode
+import java.util.Locale
+import java.io.ByteArrayOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "ru-w412dp-h915dp-port")
+class PhoneComposeScreensTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun senderHomeScreenDisplaysStreamingStateTargetControlsAndActions() {
+        var stopCalls = 0
+        var toggleCalls = 0
+        var openPerms = 0
+        val selectedLatencies = mutableListOf<LatencyProfile>()
+        val selectedTransports = mutableListOf<TransportPreference>()
+
+        val state = PhoneSenderUiState(
+            isStreaming = true,
+            statusBanner = "Connected to Living Room TV",
+            connectedReceiverName = "Living Room TV",
+            targets = listOf(PairedTvTarget("Living Room TV", "AA:BB:CC:11:22:33", "192.168.1.25")),
+            selectedTargetIndex = 0,
+            manualLanIp = "192.168.1.25",
+            captureModePreference = CaptureModePreference.MEDIA_PROJECTION,
+            transportPreference = TransportPreference.AUTO_LAN_FIRST,
+            latencyProfile = LatencyProfile.MUSIC,
+            bitrateKbps = 192,
+            eqPreset = EqPreset.ORIGINAL,
+            nowPlaying = NowPlayingPayload(
+                title = "Bohemian",
+                artist = "Queen",
+                mediaKind = MediaKind.MUSIC,
+                isPlaying = true,
+                positionMs = 45_000L,
+                durationMs = 354_000L
+            ),
+            diagnostics = PhoneDiagnosticsUi(
+                transportName = "LAN TCP",
+                codecName = "Opus 20ms",
+                bitrateKbps = 192,
+                rttMs = 15L
+            )
+        )
+
+        composeRule.setContent {
+            SenderHomeScreen(
+                state = state,
+                onStartStreaming = {},
+                onReturnToPhone = { stopCalls++ },
+                onToggleMediaPlayback = { toggleCalls++ },
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = { selectedTransports += it },
+                onLatencyProfileChanged = { selectedLatencies += it },
+                onBitrateChanged = {},
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onOpenPermissionsSheet = { openPerms++ },
+                onOpenDiagnosticsSheet = {}
+            )
+        }
+
+        composeRule.onNodeWithText("Bohemian").assertIsDisplayed()
+        composeRule.onNodeWithText("Звук на телефон").performScrollTo().performClick()
+        composeRule.onNodeWithText("Пауза").performScrollTo().performClick()
+        composeRule.onNodeWithText("Видео (Мин. задержка)").performScrollTo().performClick()
+        composeRule.onNodeWithText("Только Bluetooth").performScrollTo().performClick()
+
+        assertEquals(1, stopCalls)
+        assertEquals(1, toggleCalls)
+        assertEquals(listOf(LatencyProfile.VIDEO), selectedLatencies)
+        assertEquals(listOf(TransportPreference.BLUETOOTH_ONLY), selectedTransports)
+    }
+
+    @Test
+    fun permissionsOnboardingDialogShowsShizukuRowAndTriggersActions() {
+        var runtimeCalls = 0
+        var nlsCalls = 0
+        var batteryCalls = 0
+        var appSettingsCalls = 0
+        var shizukuCalls = 0
+        var dismissCalls = 0
+
+        val state = PhoneSenderUiState(
+            hasRecordAudio = false,
+            hasBluetoothConnect = true,
+            hasPostNotifications = true,
+            hasNotificationListenerAccess = false,
+            hasBatteryExemption = false,
+            shizukuPermissionGranted = false
+        )
+
+        composeRule.setContent {
+            PermissionsOnboardingDialog(
+                state = state,
+                onRequestRuntimePermissions = { runtimeCalls++ },
+                onOpenNotificationAccess = { nlsCalls++ },
+                onRequestBatteryExemption = { batteryCalls++ },
+                onOpenAppSettings = { appSettingsCalls++ },
+                onRequestShizukuPermission = { shizukuCalls++ },
+                onDismiss = { dismissCalls++ }
+            )
+        }
+
+        composeRule.onNodeWithText("• Shizuku (тихий режим, опц.)").assertIsDisplayed()
+        composeRule.onNodeWithText("Открыть «О приложении» (для ⋮)").performClick()
+        composeRule.onNodeWithText("Готово").performClick()
+
+        assertEquals(1, appSettingsCalls)
+        assertEquals(1, dismissCalls)
+    }
+
+    @Test
+    fun diagnosticsDialogDisplaysMetricsAndLastError() {
+        var closed = 0
+        val state = PhoneSenderUiState(
+            diagnostics = PhoneDiagnosticsUi(
+                transportName = "BT RFCOMM",
+                codecName = "Opus 20ms",
+                bitrateKbps = 256,
+                captureActiveLabel = "MediaProjection",
+                shizukuStatus = "Не подключено",
+                receiverBufferMs = 55,
+                lateDrops = 2,
+                rttMs = 34,
+                lastError = "Sample Error"
+            )
+        )
+
+        composeRule.setContent {
+            DiagnosticsDialog(state = state, onDismiss = { closed++ })
+        }
+
+        composeRule.onNodeWithText("BT RFCOMM").assertIsDisplayed()
+        composeRule.onNodeWithText("Последнее событие: Sample Error").assertIsDisplayed()
+        composeRule.onNodeWithText("Закрыть").performClick()
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun linearProgressBarAndIdleShizukuHomeRenderAllStatesAndActions() {
+        var startCalls = 0
+        var shizukuCalls = 0
+        var openPerms = 0
+        composeRule.setContent {
+            Column {
+                SenderWavyProgressBar(
+                    progressProvider = { 0.5f },
+                    isPlaying = false,
+                    hasDuration = false,
+                    color = Color.Cyan,
+                    trackColor = Color.DarkGray,
+                    modifier = Modifier.width(240.dp)
+                )
+                SenderWavyProgressBar(
+                    progressProvider = { 0.2f },
+                    isPlaying = false,
+                    hasDuration = false,
+                    color = Color.Cyan,
+                    trackColor = Color.DarkGray,
+                    modifier = Modifier.width(240.dp)
+                )
+                SenderHomeScreen(
+                    state = PhoneSenderUiState(
+                        isStreaming = false,
+                        captureModePreference = CaptureModePreference.SHIZUKU_SILENT,
+                        shizukuRunning = true,
+                        shizukuPermissionGranted = false,
+                        hasRecordAudio = true,
+                        hasBluetoothConnect = true
+                    ),
+                    onStartStreaming = { startCalls++ },
+                    onReturnToPhone = {},
+                    onToggleMediaPlayback = {},
+                    onSkipNext = {},
+                    onSkipPrevious = {},
+                    onSelectTarget = {},
+                    onManualLanChanged = {},
+                    onCaptureModeChanged = {},
+                    onRequestShizukuPermission = { shizukuCalls++ },
+                    onTransportPrefChanged = {},
+                    onLatencyProfileChanged = {},
+                    onBitrateChanged = {},
+                    onSelectEqPreset = {},
+                    onNightDrcChanged = {},
+                    onLoudnessChanged = {},
+                    onPauseOnCallChanged = {},
+                    onOpenPermissionsSheet = { openPerms++ },
+                    onOpenDiagnosticsSheet = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("Выдать Shizuku").performClick()
+        composeRule.onNodeWithText("Открыть ›").performScrollTo().performClick()
+        assertEquals(1, shizukuCalls)
+        assertEquals(1, openPerms)
+    }
+
+    @Test
+    fun nowPlayingTimelineTicksWhilePlayingAndSnapsImmediatelyOnPreviousOrTrackChange() {
+        var fakeClockMs = 10_000L
+        var nowPlayingState by mutableStateOf(
+            NowPlayingPayload(
+                title = "Track One",
+                artist = "Artist A",
+                packageName = "com.music",
+                isPlaying = true,
+                positionMs = 45_000L,
+                durationMs = 180_000L,
+                playbackSpeed = 1.0f,
+                updatedAtRealtimeMs = 10_000L
+            )
+        )
+
+        composeRule.setContent {
+            NowPlayingTimeline(
+                nowPlaying = nowPlayingState,
+                accentColor = Color.Cyan,
+                trackColor = Color.DarkGray,
+                realtimeClockMs = { fakeClockMs }
+            )
+        }
+
+        composeRule.onNodeWithText("00:45").assertIsDisplayed()
+        composeRule.onNodeWithText("03:00").assertIsDisplayed()
+        composeRule.onNodeWithTag("now_playing_progress")
+            .assertRangeInfoEquals(ProgressBarRangeInfo(0.25f, 0f..1f))
+
+        fakeClockMs = 12_000L
+        composeRule.mainClock.advanceTimeBy(550L)
+        composeRule.onNodeWithText("00:47").assertIsDisplayed()
+        composeRule.onNodeWithTag("now_playing_progress")
+            .assertRangeInfoEquals(ProgressBarRangeInfo(47_000f / 180_000f, 0f..1f))
+
+        // Instant Previous snap (position decreases on same track)
+        fakeClockMs = 12_100L
+        nowPlayingState = nowPlayingState.copy(
+            positionMs = 0L,
+            updatedAtRealtimeMs = 12_100L
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("00:00").assertIsDisplayed()
+        composeRule.onNodeWithTag("now_playing_progress")
+            .assertRangeInfoEquals(ProgressBarRangeInfo(0f, 0f..1f))
+
+        // Instant Track Identity change
+        fakeClockMs = 12_200L
+        nowPlayingState = nowPlayingState.copy(
+            title = "Track Zero",
+            positionMs = 10_000L,
+            durationMs = 200_000L,
+            updatedAtRealtimeMs = 12_200L
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("00:10").assertIsDisplayed()
+        composeRule.onNodeWithText("03:20").assertIsDisplayed()
+        composeRule.onNodeWithTag("now_playing_progress")
+            .assertRangeInfoEquals(ProgressBarRangeInfo(0.05f, 0f..1f))
+    }
+
+    @Test
+    fun nowPlayingTimelineDoesNotTickWhenPausedOrLive() {
+        var fakeClockMs = 10_000L
+        var nowPlayingState by mutableStateOf(
+            NowPlayingPayload(
+                title = "Paused Song",
+                artist = "Artist",
+                isPlaying = false,
+                positionMs = 45_000L,
+                durationMs = 180_000L,
+                updatedAtRealtimeMs = 10_000L
+            )
+        )
+
+        composeRule.setContent {
+            NowPlayingTimeline(
+                nowPlaying = nowPlayingState,
+                accentColor = Color.Cyan,
+                trackColor = Color.DarkGray,
+                realtimeClockMs = { fakeClockMs }
+            )
+        }
+
+        fakeClockMs = 15_000L
+        composeRule.mainClock.advanceTimeBy(1_500L)
+        composeRule.onNodeWithText("00:45").assertIsDisplayed()
+
+        // Playing LIVE stream (durationMs == 0) should not advance interpolated position
+        nowPlayingState = nowPlayingState.copy(
+            title = "Live Stream",
+            isPlaying = true,
+            positionMs = 30_000L,
+            durationMs = 0L,
+            updatedAtRealtimeMs = 15_000L
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("LIVE").assertIsDisplayed()
+        composeRule.onNodeWithText("00:30").assertIsDisplayed()
+        fakeClockMs = 20_000L
+        composeRule.mainClock.advanceTimeBy(1_500L)
+        composeRule.onNodeWithText("00:30").assertIsDisplayed()
+    }
+
+    @Test
+    fun senderHomeScreenDecodesArtworkAsynchronouslyAndPreviewsRenderWithoutCrash() {
+        val bmp = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).drawColor(AndroidColor.MAGENTA)
+        val baos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
+        val validPng = baos.toByteArray()
+
+        var uiState by mutableStateOf(
+            PhoneSenderUiState(
+                isStreaming = true,
+                nowPlaying = NowPlayingPayload(
+                    title = "Art Track",
+                    artist = "Artist",
+                    isPlaying = false,
+                    positionMs = 12_000L,
+                    durationMs = 120_000L
+                ),
+                artworkBytes = validPng
+            )
+        )
+
+        composeRule.setContent {
+            SenderHomeScreen(
+                state = uiState,
+                onStartStreaming = {},
+                onReturnToPhone = {},
+                onToggleMediaPlayback = {},
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = {},
+                onLatencyProfileChanged = {},
+                onBitrateChanged = {},
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onOpenPermissionsSheet = {},
+                onOpenDiagnosticsSheet = {}
+            )
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Art Track").assertIsDisplayed()
+
+        // Corrupt bytes fall back to placeholder state without crashing
+        uiState = uiState.copy(artworkBytes = byteArrayOf(9, 8, 7))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Art Track").assertIsDisplayed()
+    }
+
+    @Test
+    fun senderHomeScreenPreviewsRenderWithoutCrash() {
+        var previewIndex by mutableStateOf(0)
+        composeRule.setContent {
+            when (previewIndex) {
+                0 -> SenderHomeIdlePreview()
+                1 -> SenderHomeStreamingPreview()
+                else -> SenderHomePermissionsRequiredPreview()
+            }
+        }
+        composeRule.onNodeWithText("Включить звук на ТВ").assertIsDisplayed()
+
+        previewIndex = 1
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Звук на телефон").assertIsDisplayed()
+
+        previewIndex = 2
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Настроить разрешения для старта").assertIsDisplayed()
+    }
+
+    @Test
+    fun senderWavyProgressBarZeroRecompositionWhileAnimatingAndPreservesSemantics() {
+        var recompositions = 0
+        composeRule.setContent {
+            SideEffect { recompositions++ }
+            SenderWavyProgressBar(
+                progressProvider = { 0.35f },
+                isPlaying = true,
+                hasDuration = true,
+                color = Color.Cyan,
+                trackColor = Color.DarkGray,
+                modifier = Modifier
+                    .width(240.dp)
+                    .fillMaxWidth()
+                    .testTag("wavy_bar")
+            )
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("wavy_bar")
+            .assertRangeInfoEquals(ProgressBarRangeInfo(0.35f, 0f..1f))
+        val settled = recompositions
+        composeRule.mainClock.advanceTimeBy(900L)
+        assertEquals("Phone wavy progress animation must cause zero recompositions", settled, recompositions)
+    }
+
+    @Test
+    fun nowPlayingTimelineAllowsTouchSeekWhenSupportedAndIgnoresWhenUnsupported() {
+        val seekTargets = mutableListOf<Long>()
+        var payload by mutableStateOf(
+            NowPlayingPayload(
+                title = "Seekable Song",
+                artist = "Artist",
+                isPlaying = false,
+                positionMs = 40_000L,
+                durationMs = 200_000L,
+                supportsSeek = true
+            )
+        )
+
+        composeRule.setContent {
+            NowPlayingTimeline(
+                nowPlaying = payload,
+                accentColor = Color.Cyan,
+                trackColor = Color.DarkGray,
+                onSeekTo = { seekTargets += it },
+                modifier = Modifier.width(300.dp)
+            )
+        }
+
+        composeRule.onNodeWithTag("now_playing_progress").performTouchInput {
+            val thumbR = with(density) { com.ilya.tvstream.sender.ui.SenderWavyProgressDefaults.ThumbRadius.toPx() }
+            val targetX = thumbR + (width - 2f * thumbR) * 0.75f
+            click(Offset(targetX, centerY))
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, seekTargets.size)
+        assertTrue("Expected seek near 150000ms, got ${seekTargets.first()}", seekTargets.first() in 140_000L..160_000L)
+        composeRule.onNodeWithTag("now_playing_progress")
+            .assertRangeInfoEquals(ProgressBarRangeInfo(0.75f, 0f..1f))
+
+        // Unsupported seek must ignore clicks
+        payload = payload.copy(supportsSeek = false, positionMs = 40_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("now_playing_progress").performTouchInput {
+            click(Offset(width * 0.25f, centerY))
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, seekTargets.size)
+    }
+
+    @Test
+    fun nowPlayingTimelineHorizontalDragSurvivesMidGestureMetadataUpdates() {
+        val seekTargets = mutableListOf<Long>()
+        var payload by mutableStateOf(
+            NowPlayingPayload(
+                title = "Drag Track",
+                artist = "Artist",
+                isPlaying = true,
+                positionMs = 20_000L,
+                durationMs = 200_000L,
+                supportsSeek = true
+            )
+        )
+
+        composeRule.setContent {
+            NowPlayingTimeline(
+                nowPlaying = payload,
+                accentColor = Color.Cyan,
+                trackColor = Color.DarkGray,
+                onSeekTo = { seekTargets += it },
+                modifier = Modifier.width(300.dp)
+            )
+        }
+
+        // Begin horizontal drag past touch slop
+        composeRule.onNodeWithTag("now_playing_progress").performTouchInput {
+            down(Offset(width * 0.10f, centerY))
+            moveTo(Offset(width * 0.45f, centerY))
+        }
+        composeRule.waitForIdle()
+
+        // Emit a background metadata/position update mid-drag -> must NOT cancel drag or freeze preview
+        payload = payload.copy(positionMs = 22_000L, updatedAtRealtimeMs = 1_000L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("now_playing_progress").performTouchInput {
+            val thumbR = with(density) { com.ilya.tvstream.sender.ui.SenderWavyProgressDefaults.ThumbRadius.toPx() }
+            val targetX = thumbR + (width - 2f * thumbR) * 0.80f
+            moveTo(Offset(targetX, centerY))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1, seekTargets.size)
+        assertTrue("Expected drag commit near 160000ms, got ${seekTargets.first()}", seekTargets.first() in 150_000L..170_000L)
+        composeRule.onNodeWithTag("now_playing_progress")
+            .assertRangeInfoEquals(ProgressBarRangeInfo(0.80f, 0f..1f))
+    }
+
+    @Test
+    fun nowPlayingMirrorCardRendersCollapsibleLyricsTapSeekAndDefaultOnLrclibToggle() {
+        val toggles = mutableListOf<Boolean>()
+        val seeks = mutableListOf<Long>()
+        val np = NowPlayingPayload(
+            title = "Burning",
+            artist = "Hitsujibungaku",
+            appLabel = "Lane",
+            packageName = "com.skiy.lane",
+            isPlaying = true,
+            positionMs = 15_000L,
+            durationMs = 235_000L,
+            supportsSeek = true
+        )
+        val lyrics = LyricsPayload(
+            trackKey = "com.skiy.lane|Burning|Hitsujibungaku||235000",
+            status = LyricsStatus.SYNCED,
+            source = "LRCLIB",
+            lines = listOf(
+                LyricsLine(10_000L, "First synced line"),
+                LyricsLine(42_000L, "Target tap seek line")
+            )
+        )
+
+        composeRule.setContent {
+            SenderHomeScreen(
+                state = PhoneSenderUiState(
+                    nowPlaying = np,
+                    lyrics = lyrics
+                ),
+                onStartStreaming = {},
+                onReturnToPhone = {},
+                onToggleMediaPlayback = {},
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = {},
+                onLatencyProfileChanged = {},
+                onBitrateChanged = {},
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onLyricsAutoFetchChanged = { toggles += it },
+                onOpenPermissionsSheet = {},
+                onOpenDiagnosticsSheet = {},
+                onSeekTo = { seeks += it }
+            )
+        }
+
+        // Toggle is ON by default and delegates change to false when tapped
+        composeRule.onNodeWithTag("lyrics_autofetch_switch").assertIsOn().performClick()
+        assertEquals(listOf(false), toggles)
+
+        // Expand lyrics card and tap second synced line to seek
+        composeRule.onNodeWithTag("phone_lyrics_toggle").performClick()
+        composeRule.onNodeWithText("Target tap seek line").assertIsDisplayed().performClick()
+        assertEquals(listOf(42_000L), seeks)
+    }
+
+    @Test
+    fun senderHomeScreenControlsTvVolumeModeMuteSliderBgKeysAndBitratePresets() {
+        val volModes = mutableListOf<TvVolumeMode>()
+        val bitrates = mutableListOf<Int>()
+        var mutes = 0
+        val bgKeys = mutableListOf<Boolean>()
+
+        composeRule.setContent {
+            SenderHomeScreen(
+                state = PhoneSenderUiState(
+                    isStreaming = true,
+                    bitrateKbps = 192,
+                    volumeMode = TvVolumeMode.SYSTEM,
+                    volumePercent = 65,
+                    volumeMuted = false,
+                    systemVolumeFixed = true,
+                    bgVolumeKeysEnabled = false
+                ),
+                onStartStreaming = {},
+                onReturnToPhone = {},
+                onToggleMediaPlayback = {},
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = {},
+                onLatencyProfileChanged = {},
+                onBitrateChanged = { bitrates += it },
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onVolumeModeChanged = { volModes += it },
+                onVolumePercentChanged = {},
+                onVolumeMuteToggled = { mutes++ },
+                onBgVolumeKeysChanged = { bgKeys += it },
+                onOpenPermissionsSheet = {},
+                onOpenDiagnosticsSheet = {}
+            )
+        }
+
+        composeRule.onNodeWithTag("phone_volume_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("65%").assertIsDisplayed()
+        composeRule.onNodeWithText("Системная громкость на приставке зафиксирована", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Поток (Оптика)").performScrollTo().performClick()
+        composeRule.onNodeWithTag("phone_volume_mute").performScrollTo().performClick()
+        composeRule.onNodeWithTag("bg_volume_keys_switch").performScrollTo().performClick()
+        composeRule.onNodeWithText("256 kbps").performScrollTo().performClick()
+
+        assertEquals(listOf(TvVolumeMode.STREAM_GAIN), volModes)
+        assertEquals(1, mutes)
+        assertEquals(listOf(true), bgKeys)
+        assertEquals(listOf(256), bitrates)
+
+        // Verify EN, RU, ES, ZH-CN localization configurations resolve core app, Auto-DND & Shizuku hints
+        val appContext = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        listOf(
+            Locale.ENGLISH to listOf("Stream audio to TV", "Auto Do Not Disturb while streaming", "AudioMmapOut"),
+            Locale.forLanguageTag("ru") to listOf("Включить звук на ТВ", "Авто «Не беспокоить» на время стрима", "AudioMmapOut"),
+            Locale.forLanguageTag("es") to listOf("Enviar audio al TV", "Modo No molestar automático al transmitir", "AudioMmapOut"),
+            Locale.SIMPLIFIED_CHINESE to listOf("开启电视音频投送", "推流期间自动开启勿扰模式", "AudioMmapOut")
+        ).forEach { (loc, expectedSnippets) ->
+            val cfg = android.content.res.Configuration(appContext.resources.configuration).apply { setLocale(loc) }
+            val localizedCtx = appContext.createConfigurationContext(cfg)
+            assertEquals(expectedSnippets[0], localizedCtx.getString(R.string.phone_action_start_stream))
+            assertEquals(expectedSnippets[1], localizedCtx.getString(R.string.phone_switch_auto_dnd))
+            assertTrue(localizedCtx.getString(R.string.phone_shizuku_mmap_hint).contains(expectedSnippets[2]))
+        }
+    }
+
+    @Test
+    fun shizukuMmapHintAndMediaProjectionVolumeLimitationRenderOnlyWhenTriggered() {
+        var mmapHint by mutableStateOf(false)
+        var bgKeys by mutableStateOf(false)
+        var reacquiring by mutableStateOf(false)
+        var reacquireClicks = 0
+        composeRule.setContent {
+            SenderHomeScreen(
+                state = PhoneSenderUiState(
+                    isStreaming = true,
+                    captureModePreference = CaptureModePreference.SHIZUKU_SILENT,
+                    shizukuMmapSilenceHint = mmapHint,
+                    isReacquiringShizukuAudio = reacquiring,
+                    bgVolumeKeysEnabled = bgKeys
+                ),
+                onStartStreaming = {},
+                onReturnToPhone = {},
+                onToggleMediaPlayback = {},
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = {},
+                onLatencyProfileChanged = {},
+                onBitrateChanged = {},
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onReacquireShizukuAudio = { reacquireClicks++ },
+                onOpenPermissionsSheet = {},
+                onOpenDiagnosticsSheet = {}
+            )
+        }
+
+        composeRule.onNodeWithTag("shizuku_mmap_hint").assertDoesNotExist()
+        composeRule.onNodeWithTag("shizuku_mmap_reacquire_btn").assertDoesNotExist()
+        mmapHint = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("shizuku_mmap_hint").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("shizuku_mmap_reacquire_btn").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(1, reacquireClicks)
+
+        reacquiring = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("shizuku_mmap_reacquire_btn").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "es-w412dp-h915dp-port")
+    fun nowPlayingLiveBadgeUsesLocalizedStringInSpanish() {
+        composeRule.setContent {
+            SenderHomeScreen(
+                state = PhoneSenderUiState(
+                    isStreaming = true,
+                    nowPlaying = NowPlayingPayload(
+                        title = "Radio",
+                        artist = "Station",
+                        isPlaying = true,
+                        durationMs = 0L,
+                        positionMs = 15_000L
+                    )
+                ),
+                onStartStreaming = {},
+                onReturnToPhone = {},
+                onToggleMediaPlayback = {},
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = {},
+                onLatencyProfileChanged = {},
+                onBitrateChanged = {},
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onOpenPermissionsSheet = {},
+                onOpenDiagnosticsSheet = {}
+            )
+        }
+        composeRule.onNodeWithText("EN VIVO").assertIsDisplayed()
+    }
+
+    @Test
+    fun phoneExpandedLyricsUsesLazyColumnIsolatesNestedScrollAndSupportsDelayOffset() {
+        var nowMs by mutableLongStateOf(5_200L) // Audio delay 300ms shifts speaker pos to 4_900ms!
+        var offsetMs by mutableLongStateOf(0L)
+        val outerScrollState = mutableStateOf<androidx.compose.foundation.ScrollState?>(null)
+        val lines = (0..30).map { i -> LyricsLine((i + 1) * 5_000L, "Phone line $i") }
+        val np = NowPlayingPayload(
+            packageName = "com.skiy.lane",
+            title = "Long Song",
+            artist = "Band",
+            isPlaying = true,
+            positionMs = 5_200L,
+            durationMs = 200_000L,
+            updatedAtRealtimeMs = 5_200L
+        )
+        composeRule.setContent {
+            SenderHomeScreen(
+                state = PhoneSenderUiState(
+                    isStreaming = true,
+                    nowPlaying = np,
+                    lyrics = LyricsPayload(
+                        trackKey = com.ilya.tvstream.shared.lyrics.LrcParser.trackIdentityKey(np),
+                        status = LyricsStatus.SYNCED,
+                        source = "LRCLIB",
+                        lines = lines
+                    ),
+                    lyricsOffsetMs = offsetMs,
+                    diagnostics = PhoneDiagnosticsUi(
+                        receiverBufferMs = 200,
+                        audioTrackLatencyMs = 100,
+                        rttMs = 0L
+                    )
+                ),
+                onStartStreaming = {},
+                onReturnToPhone = {},
+                onToggleMediaPlayback = {},
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = {},
+                onLatencyProfileChanged = {},
+                onBitrateChanged = {},
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onAdjustLyricsOffsetMs = { offsetMs += it },
+                onResetLyricsOffsetMs = { offsetMs = 0L },
+                onOpenPermissionsSheet = {},
+                onOpenDiagnosticsSheet = {},
+                realtimeClockMs = { nowMs }
+            )
+        }
+
+        // Scroll to and open expanded lyrics section
+        composeRule.onNodeWithTag("phone_lyrics_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("phone_lyrics_list").assertIsDisplayed()
+
+        // Audio delay (300ms) keeps line 0 inactive at 5_200ms (speaker at 4_900ms)
+        composeRule.onNodeWithTag("phone_lyrics_row_0").performScrollTo().assertIsNotSelected()
+        composeRule.onNodeWithTag("phone_lyrics_active_0", useUnmergedTree = true).assertDoesNotExist()
+        // Advance clock / offset click -> line 0 becomes active
+        composeRule.onNodeWithTag("phone_lyrics_offset_plus").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(500L, offsetMs)
+        composeRule.onNodeWithTag("phone_lyrics_row_0").performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag("phone_lyrics_active_0", useUnmergedTree = true).assertExists()
+
+        // Reset offset -> returns to 0
+        composeRule.onNodeWithTag("phone_lyrics_offset_reset").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0L, offsetMs)
+    }
+
+    @Test
+    fun phoneExpandedLyricsIsolatesNestedScrollFromOuterColumn() {
+        val lines = (0..40).map { i -> LyricsLine((i + 1) * 3_000L, "Nested line $i") }
+        val np = NowPlayingPayload(
+            packageName = "com.skiy.lane",
+            title = "Scroll Song",
+            artist = "Band",
+            isPlaying = false,
+            positionMs = 0L,
+            durationMs = 200_000L
+        )
+        lateinit var outerScroll: androidx.compose.foundation.ScrollState
+
+        composeRule.setContent {
+            outerScroll = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .width(360.dp)
+                    .height(260.dp)
+                    .verticalScroll(outerScroll)
+            ) {
+                com.ilya.tvstream.sender.ui.PhoneExpandedLyricsBody(
+                    nowPlaying = np,
+                    lyrics = LyricsPayload(
+                        trackKey = com.ilya.tvstream.shared.lyrics.LrcParser.trackIdentityKey(np),
+                        status = LyricsStatus.SYNCED,
+                        source = "LRCLIB",
+                        lines = lines
+                    ),
+                    lyricsAutoFetchEnabled = true,
+                    onSeekTo = {},
+                    realtimeClockMs = { 10_000L }
+                )
+                androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(500.dp))
+            }
+        }
+
+        composeRule.onNodeWithTag("phone_lyrics_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("phone_lyrics_list").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+        assertEquals("Swiping inside expanded lyrics must not scroll outer container", 0, outerScroll.value)
+    }
+
+    @Test
+    fun senderHomeScreenShowsLosslessBitrateOptionAndCodecBadge() {
+        val selectedRates = mutableListOf<Int>()
+        var transport by mutableStateOf("LAN TCP")
+        var codecName by mutableStateOf("PCM 20ms")
+        var activeRate by mutableStateOf(1536)
+
+        composeRule.setContent {
+            SenderHomeScreen(
+                state = PhoneSenderUiState(
+                    isStreaming = true,
+                    latencyProfile = LatencyProfile.MUSIC,
+                    bitrateKbps = 1536,
+                    diagnostics = PhoneDiagnosticsUi(
+                        transportName = transport,
+                        codecName = codecName,
+                        bitrateKbps = activeRate,
+                        rttMs = 6L
+                    )
+                ),
+                onStartStreaming = {},
+                onReturnToPhone = {},
+                onToggleMediaPlayback = {},
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = {},
+                onLatencyProfileChanged = {},
+                onBitrateChanged = { selectedRates += it },
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onOpenPermissionsSheet = {},
+                onOpenDiagnosticsSheet = {}
+            )
+        }
+
+        composeRule.onNodeWithText("PCM Lossless", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Lossless (PCM)").performScrollTo().performClick()
+        assertEquals(listOf(1536), selectedRates)
+
+        // When active link falls back to BT while pref stays 1536, show BT 256k hint
+        transport = "BT RFCOMM"
+        codecName = "Opus 20ms"
+        activeRate = 256
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Opus 256k (BT)", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun phoneExpandedLyricsClickToSeekResetsManualScrollPauseImmediately() {
+        var nowClockMs = 1_000L
+        val seekTargets = mutableListOf<Long>()
+        val lines = (0..29).map { i -> LyricsLine((i + 1) * 5_000L, "Seek reset line $i") }
+        var np by mutableStateOf(
+            NowPlayingPayload(
+                packageName = "com.skiy.lane",
+                title = "Long Track",
+                artist = "Band",
+                isPlaying = true,
+                positionMs = 6_000L,
+                durationMs = 200_000L,
+                supportsSeek = true,
+                updatedAtRealtimeMs = 1_000L
+            )
+        )
+
+        composeRule.setContent {
+            Column(modifier = Modifier.width(360.dp).height(300.dp)) {
+                com.ilya.tvstream.sender.ui.PhoneExpandedLyricsBody(
+                    nowPlaying = np,
+                    lyrics = LyricsPayload(
+                        trackKey = com.ilya.tvstream.shared.lyrics.LrcParser.trackIdentityKey(np),
+                        status = LyricsStatus.SYNCED,
+                        source = "LRCLIB",
+                        lines = lines
+                    ),
+                    lyricsAutoFetchEnabled = true,
+                    onSeekTo = { seekTargets += it },
+                    realtimeClockMs = { nowClockMs }
+                )
+            }
+        }
+
+        // Swipe up -> triggers 4.5s manual pause so line 0..N stay where scrolled
+        composeRule.onNodeWithTag("phone_lyrics_list").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+
+        // Tap a visible scrolled row (line 8) -> calls onSeekTo AND clears 4.5s manual pause immediately
+        composeRule.onNodeWithTag("phone_lyrics_row_8").performScrollTo().performClick()
+        assertEquals(listOf(45_000L), seekTargets)
+
+        // Advance only 300ms (< 4.5s) and jump playback to line 26 -> must auto-scroll right away
+        nowClockMs = 1_300L
+        np = np.copy(positionMs = 136_000L, updatedAtRealtimeMs = 1_300L)
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("phone_lyrics_row_26").assertIsDisplayed()
+    }
+
+    @Test
+    fun accessibilityVolumeStatusAndSettingsActionAppearInVolumeCardAndPermissionsDialog() {
+        var cardA11yClicks = 0
+        var dialogA11yClicks = 0
+        var showDialog by mutableStateOf(false)
+
+        composeRule.setContent {
+            val state = PhoneSenderUiState(
+                isStreaming = true,
+                bgVolumeKeysEnabled = true,
+                hasAccessibilityVolumeAccess = false
+            )
+            SenderHomeScreen(
+                state = state,
+                onStartStreaming = {},
+                onReturnToPhone = {},
+                onToggleMediaPlayback = {},
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = {},
+                onLatencyProfileChanged = {},
+                onBitrateChanged = {},
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onOpenAccessibilitySettings = { cardA11yClicks++ },
+                onOpenPermissionsSheet = {},
+                onOpenDiagnosticsSheet = {}
+            )
+            if (showDialog) {
+                PermissionsOnboardingDialog(
+                    state = state,
+                    onRequestRuntimePermissions = {},
+                    onOpenNotificationAccess = {},
+                    onOpenAccessibilitySettings = { dialogA11yClicks++ },
+                    onRequestBatteryExemption = {},
+                    onOpenAppSettings = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("phone_volume_a11y_action").performScrollTo().performClick()
+        assertEquals(1, cardA11yClicks)
+
+        showDialog = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("• Спец. возможности: кнопки громкости поверх др. приложений").assertIsDisplayed()
+        composeRule.onNodeWithText("или «Спец. возможности»", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("phone_perm_a11y_grant").performClick()
+        assertEquals(1, dialogA11yClicks)
+    }
+
+    @Test
+    fun lyricsErrorStateRendersRetryButtonAndInvokesCallback() {
+        var retries = 0
+        val np = NowPlayingPayload(
+            packageName = "com.skiy.lane",
+            title = "Offline Song",
+            artist = "Band",
+            mediaKind = MediaKind.MUSIC,
+            isPlaying = true,
+            durationMs = 180_000L
+        )
+        composeRule.setContent {
+            SenderHomeScreen(
+                state = PhoneSenderUiState(
+                    isStreaming = true,
+                    nowPlaying = np,
+                    lyricsAutoFetchEnabled = true,
+                    lyrics = LyricsPayload(
+                        trackKey = com.ilya.tvstream.shared.lyrics.LrcParser.trackIdentityKey(np),
+                        status = LyricsStatus.ERROR,
+                        source = "LRCLIB"
+                    )
+                ),
+                onStartStreaming = {},
+                onReturnToPhone = {},
+                onToggleMediaPlayback = {},
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = {},
+                onLatencyProfileChanged = {},
+                onBitrateChanged = {},
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onRetryLyricsLookup = { retries++ },
+                onOpenPermissionsSheet = {},
+                onOpenDiagnosticsSheet = {}
+            )
+        }
+
+        composeRule.onNodeWithTag("phone_lyrics_toggle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("phone_lyrics_retry").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(1, retries)
+    }
+
+    @Test
+    fun heroCodecBadgeDisplaysPcmLosslessForPcm10msAndPcm20ms() {
+        var codecName by mutableStateOf("PCM 10ms")
+        composeRule.setContent {
+            SenderHomeScreen(
+                state = PhoneSenderUiState(
+                    isStreaming = true,
+                    latencyProfile = LatencyProfile.VIDEO,
+                    bitrateKbps = com.ilya.tvstream.shared.protocol.AudioQualityPolicy.LOSSLESS_PCM_BITRATE_KBPS,
+                    diagnostics = PhoneDiagnosticsUi(
+                        transportName = "LAN TCP",
+                        codecName = codecName,
+                        bitrateKbps = com.ilya.tvstream.shared.protocol.AudioQualityPolicy.LOSSLESS_PCM_BITRATE_KBPS
+                    )
+                ),
+                onStartStreaming = {},
+                onReturnToPhone = {},
+                onToggleMediaPlayback = {},
+                onSkipNext = {},
+                onSkipPrevious = {},
+                onSelectTarget = {},
+                onManualLanChanged = {},
+                onCaptureModeChanged = {},
+                onRequestShizukuPermission = {},
+                onTransportPrefChanged = {},
+                onLatencyProfileChanged = {},
+                onBitrateChanged = {},
+                onSelectEqPreset = {},
+                onNightDrcChanged = {},
+                onLoudnessChanged = {},
+                onPauseOnCallChanged = {},
+                onOpenPermissionsSheet = {},
+                onOpenDiagnosticsSheet = {}
+            )
+        }
+        composeRule.onNodeWithText("PCM Lossless", substring = true).assertIsDisplayed()
+
+        codecName = "PCM 20ms"
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("PCM Lossless", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun senderHomeScreenVolumeReadoutAndTimestampsPreserveLocalTextStyleWithTnum() {
+        fun layoutForText(nodeText: String): androidx.compose.ui.text.TextLayoutResult {
+            val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            composeRule.onNodeWithText(nodeText, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { fn -> fn(results) }
+            return results.single()
+        }
+
+        val customFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+        composeRule.setContent {
+            androidx.compose.material3.MaterialTheme(
+                typography = androidx.compose.material3.Typography(
+                    bodyLarge = androidx.compose.ui.text.TextStyle(
+                        fontFamily = customFamily,
+                        fontSize = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp)
+                    )
+                )
+            ) {
+                com.ilya.tvstream.sender.ui.SenderHomeScreen(
+                    state = PhoneSenderUiState(
+                        isStreaming = true,
+                        volumePercent = 90,
+                        nowPlaying = NowPlayingPayload(
+                            title = "Time Track",
+                            artist = "Artist",
+                            isPlaying = false,
+                            positionMs = 65_000L,
+                            durationMs = 210_000L,
+                            supportsSeek = true
+                        )
+                    ),
+                    onStartStreaming = {},
+                    onReturnToPhone = {},
+                    onToggleMediaPlayback = {},
+                    onSkipNext = {},
+                    onSkipPrevious = {},
+                    onSelectTarget = {},
+                    onManualLanChanged = {},
+                    onCaptureModeChanged = {},
+                    onRequestShizukuPermission = {},
+                    onTransportPrefChanged = {},
+                    onLatencyProfileChanged = {},
+                    onBitrateChanged = {},
+                    onSelectEqPreset = {},
+                    onNightDrcChanged = {},
+                    onLoudnessChanged = {},
+                    onPauseOnCallChanged = {},
+                    onOpenPermissionsSheet = {},
+                    onOpenDiagnosticsSheet = {}
+                )
+            }
+        }
+
+        val volLayout = layoutForText("90%")
+        assertEquals("tnum", volLayout.layoutInput.style.fontFeatureSettings)
+        assertEquals(customFamily, volLayout.layoutInput.style.fontFamily)
+        assertEquals(17f, volLayout.layoutInput.style.fontSize.value, 0.1f)
+
+        val posLayout = layoutForText("01:05")
+        assertEquals("tnum", posLayout.layoutInput.style.fontFeatureSettings)
+        assertEquals(customFamily, posLayout.layoutInput.style.fontFamily)
+
+        val durLayout = layoutForText("03:30")
+        assertEquals("tnum", durLayout.layoutInput.style.fontFeatureSettings)
+        assertEquals(customFamily, durLayout.layoutInput.style.fontFamily)
+    }
+}

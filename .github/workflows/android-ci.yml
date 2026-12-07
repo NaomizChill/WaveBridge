@@ -1,0 +1,46 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 36 SDK platform
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit and Robolectric tests
+        run: ./gradlew :shared:test :tv-receiver:testDebugUnitTest :phone-sender:testDebugUnitTest --max-workers=2 --console=plain --no-scan
+
+      - name: Run Android Lint
+        run: ./gradlew :phone-sender:lintDebug :tv-receiver:lintDebug --max-workers=2 --console=plain --no-scan
+
+      - name: Assemble Debug APKs
+        run: ./gradlew :phone-sender:assembleDebug :tv-receiver:assembleDebug --max-workers=2 --console=plain --no-scan
+
+      - name: Upload Debug APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: wavebridge-debug-apks
+          path: |
+            phone-sender/build/outputs/apk/debug/*.apk
+            tv-receiver/build/outputs/apk/debug/*.apk

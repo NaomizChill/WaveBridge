@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WaveBridge</string>
+    <string name="phone_subtitle_connected">Подключено к %1$s</string>
+    <string name="phone_subtitle_ready">Звук телефона на ТВ</string>
+    <string name="phone_action_start_stream">Включить звук на ТВ</string>
+    <string name="phone_action_return_phone">Звук на телефон</string>
+    <string name="phone_action_setup_permissions">Настроить разрешения для старта</string>
+    <string name="phone_chip_permissions">Разрешения (%1$d)</string>
+    <string name="phone_chip_diagnostics">Диагностика</string>
+    <string name="phone_action_allow">Разрешить</string>
+    <string name="phone_action_close">Закрыть</string>
+    <string name="phone_action_grant">Выдать</string>
+    <string name="phone_action_open_settings">Настройки</string>
+    <string name="phone_notif_listener_banner">Для обложек и управления воспроизведением с ТВ включи доступ к уведомлениям для WaveBridge.</string>
+
+    <string name="phone_now_playing_empty">Ожидание активного плеера</string>
+    <string name="phone_media_kind_video">Видео</string>
+    <string name="phone_media_kind_music">Музыка</string>
+    <string name="phone_media_kind_podcast">Подкаст</string>
+    <string name="phone_cd_previous">Предыдущий</string>
+    <string name="phone_cd_play_pause">Пауза / Играть</string>
+    <string name="phone_cd_next">Следующий</string>
+    <string name="phone_timeline_live">LIVE</string>
+
+    <string name="phone_lyrics_toggle">Текст (%1$s)</string>
+    <string name="phone_lyrics_autofetch">Автопоиск LRCLIB</string>
+    <string name="phone_lyrics_status_sync">Синхр.</string>
+    <string name="phone_lyrics_status_plain">Текст</string>
+    <string name="phone_lyrics_status_loading">Поиск…</string>
+    <string name="phone_lyrics_status_not_found">Нет</string>
+    <string name="phone_lyrics_status_error">Ошибка</string>
+    <string name="phone_lyrics_status_ready">Готов</string>
+    <string name="phone_lyrics_status_off">Выкл</string>
+    <string name="phone_lyrics_loading_body">Поиск текста в LRCLIB...</string>
+    <string name="phone_lyrics_not_found_body">Текст для этого трека не найден.</string>
+    <string name="phone_lyrics_error_body">Не удалось загрузить текст (ошибка сети LRCLIB).</string>
+    <string name="phone_lyrics_retry">Повторить</string>
+    <string name="phone_lyrics_waiting_on">Ожидание текста...</string>
+    <string name="phone_lyrics_waiting_off">Автопоиск LRCLIB выключен. Включи тумблер справа, чтобы загрузить текст.</string>
+
+    <string name="phone_volume_section_title">Громкость на ТВ</string>
+    <string name="phone_volume_mode_stream">Поток (Оптика)</string>
+    <string name="phone_volume_mode_system">ТВ Система (CEC)</string>
+    <string name="phone_volume_fixed_notice">Системная громкость на приставке зафиксирована. Для оптического ресивера используй режим «Поток».</string>
+    <string name="phone_volume_bg_keys_label">Качельки громкости вне приложения и при выкл. экране</string>
+    <string name="phone_volume_mp_limitation_note">Примечание: в режиме MediaProjection звук остаётся на телефоне. На главном экране и при паузе качельки управляют ТВ, а внутри активного плеера Android отдаёт их локальной громкости (режим Shizuku отключает динамик телефона).</string>
+    <string name="phone_volume_muted">Без звука</string>
+    <string name="phone_cd_mute_toggle">Выключить звук</string>
+
+    <string name="phone_section_target_tv">ТВ-приёмник</string>
+    <string name="phone_target_none">Сопряжённые ТВ не найдены. Введи IPv4 ТВ ниже или разреши Bluetooth.</string>
+    <string name="phone_label_lan_ipv4">IPv4 адрес ТВ (LAN)</string>
+    <string name="phone_placeholder_lan_ipv4">Например, 192.168.1.10</string>
+
+    <string name="phone_section_capture_mode">Режим захвата звука</string>
+    <string name="phone_capture_projection">MediaProjection</string>
+    <string name="phone_capture_projection_desc">Играет на телефоне и ТВ</string>
+    <string name="phone_capture_shizuku">Shizuku (Тихий)</string>
+    <string name="phone_capture_shizuku_desc">Глушит динамики телефона</string>
+    <string name="phone_shizuku_grant_action">Выдать Shizuku</string>
+
+    <string name="phone_section_transport">Транспорт и задержка</string>
+    <string name="phone_transport_auto">Авто (LAN → BT)</string>
+    <string name="phone_transport_bt">Только Bluetooth</string>
+    <string name="phone_transport_lan">LAN TCP</string>
+    <string name="phone_profile_music">Музыка (Стабильный)</string>
+    <string name="phone_profile_video">Видео (Мин. задержка)</string>
+    <string name="phone_label_opus_bitrate">Битрейт Opus: %1$d kbps</string>
+
+    <string name="phone_section_sound_calls">Звук и звонки</string>
+    <string name="phone_eq_original">Оригинал</string>
+    <string name="phone_eq_warm_bass">Тёплый бас</string>
+    <string name="phone_eq_voice">Чёткая речь</string>
+    <string name="phone_eq_night">Ночной</string>
+    <string name="phone_switch_night_drc">Ночной режим (DRC)</string>
+    <string name="phone_switch_loudness">Тонкомпенсация</string>
+    <string name="phone_switch_pause_call">Авто-пауза при входящем звонке</string>
+    <string name="phone_switch_auto_dnd">Авто «Не беспокоить» на время стрима</string>
+    <string name="phone_auto_dnd_grant_hint">Выдай доступ к режиму «Не беспокоить», чтобы WaveBridge включал приоритетный режим на время стрима.</string>
+    <string name="phone_shizuku_mmap_hint">Плеер играет, но Shizuku получает тишину (вероятно AudioMmapOut / прямой вывод). Переключись на MediaProjection или отключи прямой/Hi-Res вывод в плеере.</string>
+
+    <string name="phone_perm_sheet_title">Разрешения и доступ</string>
+    <string name="phone_perm_mic">Микрофон (RECORD_AUDIO)</string>
+    <string name="phone_perm_mic_desc">Нужен Android для захвата системного аудиопотока.</string>
+    <string name="phone_perm_bt">Bluetooth / Устройства поблизости</string>
+    <string name="phone_perm_bt_desc">Для обнаружения ТВ-приёмников по Bluetooth RFCOMM.</string>
+    <string name="phone_perm_notif">Уведомления</string>
+    <string name="phone_perm_notif_desc">Удерживает активный поток в статусе foreground.</string>
+    <string name="phone_perm_nl">Доступ к уведомлениям</string>
+    <string name="phone_perm_nl_desc">Показывает обложку, метаданные и кнопки управления плеером.</string>
+    <string name="phone_perm_battery">Без ограничений батареи</string>
+    <string name="phone_perm_battery_desc">Исключает засыпание стрима при выключенном экране.</string>
+
+    <string name="phone_diag_sheet_title">Диагностика стрима</string>
+    <string name="phone_diag_transport">Транспорт</string>
+    <string name="phone_diag_codec">Кодек</string>
+    <string name="phone_diag_bitrate">Битрейт</string>
+    <string name="phone_diag_rtt">RTT сети</string>
+    <string name="phone_diag_buffer">Буфер приёмника</string>
+    <string name="phone_diag_drops">Потери</string>
+    <string name="phone_diag_capture">Захват</string>
+    <string name="phone_diag_shizuku">Shizuku</string>
+
+    <string name="phone_shortcut_short">На ТВ</string>
+    <string name="phone_shortcut_long">Включить звук на ТВ через WaveBridge</string>
+    <string name="phone_tile_label">Звук на ТВ</string>
+    <string name="phone_nl_label">WaveBridge: метаданные плеера</string>
+
+    <string name="phone_action_pause">Пауза</string>
+    <string name="phone_action_play">Играть</string>
+    <string name="phone_action_open_arrow">Открыть ›</string>
+    <string name="phone_action_done">Готово</string>
+    <string name="phone_badge_ok">Ок</string>
+    <string name="phone_badge_reconnecting">Переподключение…</string>
+    <string name="phone_badge_live_transport">В эфире • %1$s</string>
+    <string name="phone_badge_ready">Готов</string>
+    <string name="phone_hero_codec_rtt">%1$s • %2$d мс</string>
+    <string name="phone_status_ready">Готов к запуску</string>
+    <string name="phone_status_connecting">Подключение к %1$s…</string>
+    <string name="phone_status_connected">Подключено к %1$s</string>
+    <string name="phone_status_returned_to_phone">Звук возвращён на телефон</string>
+    <string name="phone_status_projection_stopped">Захват экрана остановлен системой</string>
+    <string name="phone_status_projection_failed">Не удалось получить токен MediaProjection</string>
+    <string name="phone_status_shizuku_switched">Shizuku не ответил, включён MediaProjection. Нажми «Включить звук на ТВ».</string>
+    <string name="phone_status_shizuku_loopback_failed">Shizuku loopback недоступен, включён MediaProjection. Нажми «Включить звук на ТВ».</string>
+    <string name="phone_status_switched_mp">Режим переключён на MediaProjection. Нажми «Включить звук на ТВ».</string>
+    <string name="phone_status_invalid_lan_ip">Укажи корректный IPv4 приставки для режима LAN</string>
+    <string name="phone_err_invalid_lan_ip">Неверный или пустой LAN IP для «Только LAN»</string>
+    <string name="phone_status_standby_waiting">Ожидание ТВ (сейчас занят: %1$s)</string>
+    <string name="phone_status_another_device">другое устройство</string>
+    <string name="phone_status_disconnected">Отключено</string>
+    <string name="phone_status_reconnect_timeout">Таймаут переподключения (60с)</string>
+    <string name="phone_status_searching_receiver">Поиск приставки… (попытка %1$d)</string>
+    <string name="phone_status_preempted">Переключено на другое устройство</string>
+    <string name="phone_status_denied_tv">Подключение отклонено на ТВ</string>
+    <string name="phone_status_closed">Соединение закрыто</string>
+
+    <string name="phone_shizuku_card_title">Тихий телефон (Shizuku)</string>
+    <string name="phone_shizuku_desc_granted">Shizuku активен и разрешён, отключает динамик телефона</string>
+    <string name="phone_shizuku_desc_need_perm">Shizuku запущен, нажми для выдачи разрешения</string>
+    <string name="phone_shizuku_desc_optional">Опционально: тихий захват через shell; при отказе работает MediaProjection</string>
+    <string name="phone_shizuku_status_active">Активен (Тихий телефон)</string>
+    <string name="phone_shizuku_status_connect_failed">Сервис Shizuku не подключился</string>
+    <string name="phone_shizuku_err_fallback">Сервис Shizuku отключился, включён MediaProjection</string>
+    <string name="phone_capture_label_mp">MediaProjection (звук на телефоне и ТВ)</string>
+    <string name="phone_capture_label_shizuku">Shizuku (Тихий телефон)</string>
+
+    <string name="phone_section_latency_profile">Профиль задержки</string>
+    <string name="phone_section_transport_mode">Транспорт</string>
+    <string name="phone_section_eq_night">Эквалайзер и ночной режим</string>
+    <string name="phone_perm_checklist_title">Чек-лист разрешений и диагностика</string>
+    <string name="phone_perm_checklist_ready">Все обязательные доступы есть (рекомендаций: %1$d)</string>
+    <string name="phone_perm_checklist_missing">Требуется настройка (%1$d обязат.)</string>
+    <string name="phone_active_stream_fallback">Активный медиапоток</string>
+    <string name="phone_diag_not_connected">Не подключено</string>
+    <string name="phone_diag_unchecked">Не проверено</string>
+    <string name="phone_diag_idle">Ожидание</string>
+    <string name="phone_diag_value_ms">%1$d мс</string>
+    <string name="phone_diag_last_error">Последнее событие: %1$s</string>
+
+    <string name="phone_perm_sheet_header">Разрешения и фон</string>
+    <string name="phone_perm_row_mic">Микрофон (системный звук)</string>
+    <string name="phone_perm_row_bt">Bluetooth поблизости</string>
+    <string name="phone_perm_row_notif">Уведомления шторки</string>
+    <string name="phone_perm_row_nl">Доступ к уведомлениям (обложки/пульт)</string>
+    <string name="phone_perm_row_shizuku">Shizuku (тихий режим, опц.)</string>
+    <string name="phone_perm_row_battery">Без ограничений батареи</string>
+    <string name="phone_perm_open_app_info">Открыть «О приложении» (для ⋮)</string>
+    <string name="phone_restricted_guide">Если Android 13+ блокирует «Доступ к уведомлениям» или «Спец. возможности» с сообщением «Запрещено / Ограниченная настройка»: 1) Нажми на WaveBridge в списке один раз и закрой диалог; 2) Открой Настройки -> Приложения -> WaveBridge -> ⋮ (три точки справа сверху) -> «Разрешить ограниченные настройки»; 3) Вернись и включи тумблер.</string>
+
+    <string name="phone_readiness_core_mic">Микрофон (RECORD_AUDIO, обязателен в Android для захвата системного звука)</string>
+    <string name="phone_readiness_core_bt">Bluetooth / Устройства поблизости</string>
+    <string name="phone_readiness_core_shizuku">Доступ Shizuku (или переключись на обычный MediaProjection)</string>
+    <string name="phone_readiness_rec_nl">Доступ к уведомлениям (для названий треков, обложек и управления с пульта)</string>
+    <string name="phone_readiness_rec_battery">Фоновая работа без ограничений (чтобы звук не прерывался при выкл. экране)</string>
+    <string name="phone_readiness_rec_notif">Показ уведомлений (для кнопки быстрой остановки в шторке)</string>
+
+    <string name="phone_notif_channel_name">WaveBridge Стрим на ТВ</string>
+    <string name="phone_notif_title_reconnecting">Переподключение к %1$s…</string>
+    <string name="phone_notif_title_active">Звук на ТВ • %1$s</string>
+    <string name="phone_toast_record_audio_required">Выдай разрешение микрофона (RECORD_AUDIO) в WaveBridge</string>
+
+    <string name="phone_err_capture_unavailable">AudioPlaybackCapture недоступен: %1$s</string>
+    <string name="phone_err_capture_uninit">AudioPlaybackCapture не инициализирован (проверь разрешение микрофона RECORD_AUDIO)</string>
+    <string name="phone_err_capture_interrupted">Захват звука прерван ОС (код %1$d)</string>
+    <string name="phone_err_capture_generic">Ошибка захвата: %1$s</string>
+    <string name="phone_err_shizuku_closed">Shizuku канал закрыт</string>
+    <string name="phone_err_shizuku_bad_packet">Некорректный пакет Shizuku (%1$d)</string>
+    <string name="phone_err_shizuku_pipe_error">Shizuku канал закрыт: %1$s</string>
+    <string name="phone_lyrics_offset_minus">−0.5 с</string>
+    <string name="phone_lyrics_offset_plus">+0.5 с</string>
+    <string name="phone_lyrics_offset_value">%1$s с</string>
+    <string name="phone_shizuku_mmap_reacquire">Перехватить поток</string>
+    <string name="phone_shizuku_mmap_reacquiring">Перехват потока…</string>
+    <string name="phone_bitrate_lossless">Lossless (PCM)</string>
+    <string name="phone_label_lossless_bitrate">Качество: Lossless (PCM, 48 кГц 16-бит)</string>
+    <string name="phone_label_lossless_bt_fallback">Lossless (PCM) → Opus %1$dk (автоснижение на Bluetooth)</string>
+    <string name="phone_a11y_volume_label">WaveBridge: кнопки громкости для ТВ</string>
+    <string name="phone_a11y_volume_description">Передаёт нажатия физических кнопок громкости на ТВ-приёмник только во время активного стрима и включённой опции громкости в фоне. Не читает содержимое экрана.</string>
+    <string name="phone_perm_row_a11y_volume">Спец. возможности: кнопки громкости поверх др. приложений</string>
+    <string name="phone_volume_a11y_status_on">Спец. возможности (громкость поверх плееров): Вкл</string>
+    <string name="phone_volume_a11y_status_off">Спец. возможности: Выкл (нужны для перехвата поверх других плееров)</string>
+    <string name="phone_volume_a11y_settings">Настроить</string>
+</resources>

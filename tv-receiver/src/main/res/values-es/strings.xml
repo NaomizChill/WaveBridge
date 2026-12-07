@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WaveBridge TV</string>
+    <string name="tv_idle_title">Listo para recibir audio</string>
+    <string name="tv_idle_bt_name">Adaptador Bluetooth</string>
+    <string name="tv_idle_bt_subtitle">Visible para teléfonos emparejados por RFCOMM</string>
+    <string name="tv_idle_lan_ip">Dirección LAN (IPv4)</string>
+    <string name="tv_idle_lan_subtitle">Puerto %1$d • mDNS: _wavebridge._tcp</string>
+    <string name="tv_idle_paired">Emparejados: %1$s</string>
+    <string name="tv_idle_none_paired">Sin dispositivos emparejados</string>
+    <string name="tv_action_bt_discoverable">Visibilidad BT</string>
+    <string name="tv_action_settings">Ajustes</string>
+    <string name="tv_action_grant_bt">Permitir acceso Bluetooth</string>
+    <string name="tv_idle_hint">Decodificador: %1$s • Abre WaveBridge en tu teléfono y pulsa Enviar audio al TV</string>
+
+    <string name="tv_waiting_title">Conectado • Esperando metadatos</string>
+    <string name="tv_waiting_device">Origen: %1$s</string>
+    <string name="tv_connected_from">Desde: %1$s</string>
+    <string name="tv_action_play">Reproducir</string>
+    <string name="tv_action_pause">Pausar</string>
+    <string name="tv_action_previous">Anterior</string>
+    <string name="tv_action_next">Siguiente</string>
+    <string name="tv_action_lyrics">Letra</string>
+    <string name="tv_action_history">Historial</string>
+    <string name="tv_action_oled_clock">Reloj OLED</string>
+    <string name="tv_badge_live">EN VIVO</string>
+
+    <string name="tv_cd_previous">Anterior</string>
+    <string name="tv_cd_play">Reproducir</string>
+    <string name="tv_cd_pause">Pausar</string>
+    <string name="tv_cd_next">Siguiente</string>
+    <string name="tv_cd_lyrics">Letra</string>
+    <string name="tv_cd_history">Historial</string>
+    <string name="tv_cd_settings">Ajustes</string>
+    <string name="tv_cd_oled">Reloj OLED</string>
+
+    <string name="tv_drawer_title">Ajustes de WaveBridge</string>
+    <string name="tv_drawer_section_eq">Ecualizador</string>
+    <string name="tv_eq_original">Original</string>
+    <string name="tv_eq_warm_bass">Graves cálidos</string>
+    <string name="tv_eq_voice">Voz</string>
+    <string name="tv_eq_night">Nocturno</string>
+    <string name="tv_drawer_section_profile">Sincronización y tasa de bits</string>
+    <string name="tv_profile_music">Música (~160 ms)</string>
+    <string name="tv_profile_video">Video (Sincronización)</string>
+    <string name="tv_drawer_section_volume">Volumen de salida del TV</string>
+    <string name="tv_drawer_volume_mode_stream">Flujo (dB)</string>
+    <string name="tv_drawer_volume_mode_system">Sistema TV</string>
+    <string name="tv_drawer_volume_down">-5%</string>
+    <string name="tv_drawer_volume_up">+5%</string>
+    <string name="tv_drawer_volume_mute_on">Silencio: Sí</string>
+    <string name="tv_drawer_volume_mute_off">Silencio: No</string>
+    <string name="tv_drawer_volume_fixed_badge">Volumen fijo del sistema • Flujo (dB) recomendado</string>
+    <string name="tv_drawer_section_effects">Sonido y pantalla</string>
+    <string name="tv_drawer_night_drc">DRC nocturno: %1$s</string>
+    <string name="tv_drawer_loudness">Sonoridad: %1$s</string>
+    <string name="tv_drawer_oled_bg">Negro AMOLED: %1$s</string>
+    <string name="tv_drawer_toslink">Óptica activa: %1$s</string>
+    <string name="tv_drawer_auto_ambient">Auto-OLED (2m): %1$s</string>
+    <string name="tv_toggle_on">Sí</string>
+    <string name="tv_toggle_off">No</string>
+    <string name="tv_drawer_sleep_off">Temporizador: No</string>
+    <string name="tv_drawer_sleep_active">Quitar (%1$s)</string>
+    <string name="tv_drawer_sleep_15">15 min</string>
+    <string name="tv_drawer_sleep_30">30 min</string>
+    <string name="tv_drawer_sleep_60">60 min</string>
+    <string name="tv_drawer_oled_now">Reloj OLED ahora</string>
+    <string name="tv_drawer_close_back">Cerrar (Atrás)</string>
+
+    <string name="tv_takeover_incoming">Transmisión entrante: %1$s</string>
+    <string name="tv_takeover_prompt">¿Cambiar el audio a este dispositivo? (%1$d s)</string>
+    <string name="tv_takeover_accept">Cambiar</string>
+    <string name="tv_takeover_reject">Mantener actual</string>
+
+    <string name="tv_trust_incoming">Nuevo dispositivo LAN: %1$s</string>
+    <string name="tv_trust_prompt">¿Permitir audio por Wi-Fi desde este dispositivo y confiar en él? (%1$d s)</string>
+    <string name="tv_trust_accept">Permitir</string>
+    <string name="tv_trust_reject">Rechazar</string>
+
+    <string name="tv_history_title">Historial de reproducción</string>
+    <string name="tv_history_clear">Limpiar</string>
+    <string name="tv_history_back">Atrás</string>
+    <string name="tv_history_empty">Aún sin historial</string>
+
+    <string name="tv_lyrics_loading">Buscando letra en LRCLIB…</string>
+    <string name="tv_lyrics_not_found">Letra no encontrada</string>
+    <string name="tv_lyrics_error">Error de LRCLIB</string>
+    <string name="tv_lyrics_empty">Letra no cargada</string>
+
+    <string name="tv_diag_transport">Transporte</string>
+    <string name="tv_diag_buffer">Búfer</string>
+    <string name="tv_diag_drops">Pérdidas / PLC</string>
+    <string name="tv_diag_underruns">Cortes / Deriva</string>
+    <string name="tv_diag_rtt">RTT de red</string>
+    <string name="tv_diag_waiting">En espera</string>
+    <string name="tv_diag_checking">Comprobando…</string>
+
+    <string name="tv_lyrics_title">Letra</string>
+    <string name="tv_lyrics_badge_sync">Sinc. • %1$s</string>
+    <string name="tv_lyrics_badge_sync_short">Sinc.</string>
+    <string name="tv_lyrics_badge_text">Texto • %1$s</string>
+    <string name="tv_lyrics_badge_text_short">Texto</string>
+    <string name="tv_lyrics_badge_searching">Buscando…</string>
+    <string name="tv_lyrics_empty_hint">Sin letra. Comprueba «Auto-buscar LRCLIB» en la app del teléfono.</string>
+    <string name="tv_lyrics_show">Mostrar letra</string>
+    <string name="tv_lyrics_hide">Ocultar letra</string>
+    <string name="tv_lyrics_offset_minus">−0.5 s</string>
+    <string name="tv_lyrics_offset_plus">+0.5 s</string>
+    <string name="tv_lyrics_offset_value">%1$s s</string>
+
+    <string name="tv_cd_artwork">Carátula</string>
+    <string name="tv_system_audio">Audio del sistema</string>
+    <string name="tv_phone_fallback_name">Teléfono</string>
+    <string name="tv_stream_title_fallback">Audio del teléfono</string>
+    <string name="tv_stream_subtitle_fallback">Transmisión activa sin metadatos</string>
+    <string name="tv_ambient_title_fallback">Audio del teléfono</string>
+    <string name="tv_media_title_fallback">WaveBridge: Audio del teléfono</string>
+    <string name="tv_seek_scrubbing">Avance · %1$s</string>
+    <string name="tv_seek_hint">◄ / ► buscar · OK</string>
+    <string name="tv_sleep_badge"> • Temporizador %1$s</string>
+    <string name="tv_eq_chip">Ecual.: %1$s</string>
+    <string name="tv_profile_chip_video">Video · Baja latencia (%1$d ms)</string>
+    <string name="tv_profile_chip_music">Música · Estable (%1$d ms)</string>
+    <string name="tv_chip_toslink_warm">Óptica activa</string>
+    <string name="tv_kind_video">Video</string>
+    <string name="tv_kind_podcast">Podcast</string>
+    <string name="tv_kind_music">Música</string>
+
+    <string name="tv_notif_channel_name">Receptor WaveBridge TV</string>
+    <string name="tv_notif_connected">Conectado: %1$s</string>
+    <string name="tv_notif_ready">WaveBridge TV listo para recibir</string>
+    <string name="tv_notif_unavailable">no disponible</string>
+
+    <string name="tv_decoder_uninitialized">No inicializado</string>
+    <string name="tv_decoder_error">Error: %1$s: %2$s</string>
+    <string name="tv_decoder_reset_error">Error de decodificación → reinicio: %1$s</string>
+
+    <string name="tv_ctrl_preempted">Reemplazado por otro dispositivo</string>
+    <string name="tv_ctrl_preempt_timeout">Tiempo de espera agotado</string>
+    <string name="tv_ctrl_switched">Receptor cambiado a otro dispositivo</string>
+    <string name="tv_ctrl_allowed">Permitido</string>
+    <string name="tv_ctrl_rejected">Rechazado en el TV</string>
+    <string name="tv_ctrl_busy">Ocupado con otra solicitud</string>
+    <string name="tv_bitrate_lossless">Lossless</string>
+    <string name="tv_codec_pcm_lossless">PCM Lossless</string>
+    <string name="tv_cd_return_to_phone">Devolver audio al teléfono</string>
+    <string name="tv_drawer_return_audio">Audio al teléfono</string>
+    <string name="tv_ctrl_returned_to_phone">Audio devuelto al teléfono desde el TV</string>
+</resources>

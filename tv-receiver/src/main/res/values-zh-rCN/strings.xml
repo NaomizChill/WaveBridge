@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WaveBridge TV</string>
+    <string name="tv_idle_title">准备接收音频</string>
+    <string name="tv_idle_bt_name">蓝牙适配器名称</string>
+    <string name="tv_idle_bt_subtitle">已通过 RFCOMM 向已配对手机可见</string>
+    <string name="tv_idle_lan_ip">局域网地址 (IPv4)</string>
+    <string name="tv_idle_lan_subtitle">端口 %1$d • mDNS: _wavebridge._tcp</string>
+    <string name="tv_idle_paired">已配对：%1$s</string>
+    <string name="tv_idle_none_paired">暂无已配对设备</string>
+    <string name="tv_action_bt_discoverable">蓝牙可发现</string>
+    <string name="tv_action_settings">设置</string>
+    <string name="tv_action_grant_bt">允许蓝牙访问</string>
+    <string name="tv_idle_hint">解码器：%1$s • 在手机上打开 WaveBridge 并点击投送音频至电视</string>
+
+    <string name="tv_waiting_title">已连接 • 等待曲目信息</string>
+    <string name="tv_waiting_device">来源：%1$s</string>
+    <string name="tv_connected_from">来自：%1$s</string>
+    <string name="tv_action_play">播放</string>
+    <string name="tv_action_pause">暂停</string>
+    <string name="tv_action_previous">上一曲</string>
+    <string name="tv_action_next">下一曲</string>
+    <string name="tv_action_lyrics">歌词</string>
+    <string name="tv_action_history">历史</string>
+    <string name="tv_action_oled_clock">OLED 时钟</string>
+    <string name="tv_badge_live">直播</string>
+
+    <string name="tv_cd_previous">上一曲</string>
+    <string name="tv_cd_play">播放</string>
+    <string name="tv_cd_pause">暂停</string>
+    <string name="tv_cd_next">下一曲</string>
+    <string name="tv_cd_lyrics">歌词</string>
+    <string name="tv_cd_history">历史</string>
+    <string name="tv_cd_settings">设置</string>
+    <string name="tv_cd_oled">OLED 时钟</string>
+
+    <string name="tv_drawer_title">WaveBridge 设置</string>
+    <string name="tv_drawer_section_eq">均衡器</string>
+    <string name="tv_eq_original">原声</string>
+    <string name="tv_eq_warm_bass">温暖低音</string>
+    <string name="tv_eq_voice">人声</string>
+    <string name="tv_eq_night">夜间</string>
+    <string name="tv_drawer_section_profile">延迟同步与码率</string>
+    <string name="tv_profile_music">音乐模式 (~160 ms)</string>
+    <string name="tv_profile_video">视频模式 (音画同步)</string>
+    <string name="tv_drawer_section_volume">电视输出音量</string>
+    <string name="tv_drawer_volume_mode_stream">音频流 (dB)</string>
+    <string name="tv_drawer_volume_mode_system">电视系统</string>
+    <string name="tv_drawer_volume_down">-5%</string>
+    <string name="tv_drawer_volume_up">+5%</string>
+    <string name="tv_drawer_volume_mute_on">静音：开</string>
+    <string name="tv_drawer_volume_mute_off">静音：关</string>
+    <string name="tv_drawer_volume_fixed_badge">系统音量固定 • 推荐使用音频流增益</string>
+    <string name="tv_drawer_section_effects">音效与屏幕电源</string>
+    <string name="tv_drawer_night_drc">夜间 DRC：%1$s</string>
+    <string name="tv_drawer_loudness">等响度：%1$s</string>
+    <string name="tv_drawer_oled_bg">纯黑 AMOLED：%1$s</string>
+    <string name="tv_drawer_toslink">光纤防休眠：%1$s</string>
+    <string name="tv_drawer_auto_ambient">自动 OLED (2分): %1$s</string>
+    <string name="tv_toggle_on">开</string>
+    <string name="tv_toggle_off">关</string>
+    <string name="tv_drawer_sleep_off">定时关闭：关</string>
+    <string name="tv_drawer_sleep_active">取消 (%1$s)</string>
+    <string name="tv_drawer_sleep_15">15 分钟</string>
+    <string name="tv_drawer_sleep_30">30 分钟</string>
+    <string name="tv_drawer_sleep_60">60 分钟</string>
+    <string name="tv_drawer_oled_now">立即进入 OLED 时钟</string>
+    <string name="tv_drawer_close_back">关闭（返回）</string>
+
+    <string name="tv_takeover_incoming">新连接请求：%1$s</string>
+    <string name="tv_takeover_prompt">切换音频至该设备？（%1$d 秒）</string>
+    <string name="tv_takeover_accept">切换</string>
+    <string name="tv_takeover_reject">保持当前</string>
+
+    <string name="tv_trust_incoming">新局域网设备：%1$s</string>
+    <string name="tv_trust_prompt">允许此设备通过 Wi-Fi 传输音频并设为信任？（%1$d 秒）</string>
+    <string name="tv_trust_accept">允许并信任</string>
+    <string name="tv_trust_reject">拒绝</string>
+
+    <string name="tv_history_title">播放历史</string>
+    <string name="tv_history_clear">清空</string>
+    <string name="tv_history_back">返回</string>
+    <string name="tv_history_empty">暂无记录</string>
+
+    <string name="tv_lyrics_loading">正在从 LRCLIB 搜索歌词…</string>
+    <string name="tv_lyrics_not_found">未找到歌词</string>
+    <string name="tv_lyrics_error">LRCLIB 请求失败</string>
+    <string name="tv_lyrics_empty">暂无歌词</string>
+
+    <string name="tv_diag_transport">传输链路</string>
+    <string name="tv_diag_buffer">缓冲</string>
+    <string name="tv_diag_drops">丢包 / PLC</string>
+    <string name="tv_diag_underruns">欠载 / 漂移</string>
+    <string name="tv_diag_rtt">网络 RTT</string>
+    <string name="tv_diag_waiting">等待连接</string>
+    <string name="tv_diag_checking">检测中…</string>
+
+    <string name="tv_lyrics_title">歌词</string>
+    <string name="tv_lyrics_badge_sync">同步 • %1$s</string>
+    <string name="tv_lyrics_badge_sync_short">同步</string>
+    <string name="tv_lyrics_badge_text">文本 • %1$s</string>
+    <string name="tv_lyrics_badge_text_short">文本</string>
+    <string name="tv_lyrics_badge_searching">搜索中…</string>
+    <string name="tv_lyrics_empty_hint">未加载歌词。请在手机端检查“LRCLIB 自动匹配”。</string>
+    <string name="tv_lyrics_show">显示歌词</string>
+    <string name="tv_lyrics_hide">隐藏歌词</string>
+    <string name="tv_lyrics_offset_minus">−0.5秒</string>
+    <string name="tv_lyrics_offset_plus">+0.5秒</string>
+    <string name="tv_lyrics_offset_value">%1$s秒</string>
+
+    <string name="tv_cd_artwork">专辑封面</string>
+    <string name="tv_system_audio">系统音频</string>
+    <string name="tv_phone_fallback_name">手机</string>
+    <string name="tv_stream_title_fallback">来自手机的音频流</string>
+    <string name="tv_stream_subtitle_fallback">正在播放（无曲目元数据）</string>
+    <string name="tv_ambient_title_fallback">手机音频</string>
+    <string name="tv_media_title_fallback">WaveBridge：手机音频</string>
+    <string name="tv_seek_scrubbing">定位 · %1$s</string>
+    <string name="tv_seek_hint">◄ / ► 快进/倒退 · OK</string>
+    <string name="tv_sleep_badge"> • 定时 %1$s</string>
+    <string name="tv_eq_chip">均衡器：%1$s</string>
+    <string name="tv_profile_chip_video">视频 · 低延迟 (%1$d ms)</string>
+    <string name="tv_profile_chip_music">音乐 · 稳定 (%1$d ms)</string>
+    <string name="tv_chip_toslink_warm">光纤保活</string>
+    <string name="tv_kind_video">视频</string>
+    <string name="tv_kind_podcast">播客</string>
+    <string name="tv_kind_music">音乐</string>
+
+    <string name="tv_notif_channel_name">WaveBridge TV 接收服务</string>
+    <string name="tv_notif_connected">已连接：%1$s</string>
+    <string name="tv_notif_ready">WaveBridge TV 已就绪</string>
+    <string name="tv_notif_unavailable">不可用</string>
+
+    <string name="tv_decoder_uninitialized">未初始化</string>
+    <string name="tv_decoder_error">错误：%1$s: %2$s</string>
+    <string name="tv_decoder_reset_error">解码错误 → 已重置：%1$s</string>
+
+    <string name="tv_ctrl_preempted">已被其他设备接管</string>
+    <string name="tv_ctrl_preempt_timeout">确认超时</string>
+    <string name="tv_ctrl_switched">接收端已切换至其他设备</string>
+    <string name="tv_ctrl_allowed">已允许</string>
+    <string name="tv_ctrl_rejected">电视端已拒绝</string>
+    <string name="tv_ctrl_busy">正忙，请稍后重试</string>
+    <string name="tv_bitrate_lossless">Lossless</string>
+    <string name="tv_codec_pcm_lossless">PCM Lossless</string>
+    <string name="tv_cd_return_to_phone">切回手机外放</string>
+    <string name="tv_drawer_return_audio">切回手机</string>
+    <string name="tv_ctrl_returned_to_phone">已从电视切回手机播放</string>
+</resources>

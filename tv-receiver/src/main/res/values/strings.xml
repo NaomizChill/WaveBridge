@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WaveBridge TV</string>
+    <string name="tv_idle_title">Ready to Receive Audio</string>
+    <string name="tv_idle_bt_name">Bluetooth Adapter</string>
+    <string name="tv_idle_bt_subtitle">Visible to paired phones via RFCOMM</string>
+    <string name="tv_idle_lan_ip">LAN Endpoint</string>
+    <string name="tv_idle_lan_subtitle">Port %1$d • mDNS: _wavebridge._tcp</string>
+    <string name="tv_idle_paired">Paired: %1$s</string>
+    <string name="tv_idle_none_paired">No paired devices yet</string>
+    <string name="tv_action_bt_discoverable">BT Discoverable</string>
+    <string name="tv_action_settings">Settings</string>
+    <string name="tv_action_grant_bt">Allow Bluetooth Access</string>
+    <string name="tv_idle_hint">Decoder: %1$s • Open WaveBridge on your phone and tap Stream Audio to TV</string>
+
+    <string name="tv_waiting_title">Connected • Waiting for Metadata</string>
+    <string name="tv_waiting_device">Source: %1$s</string>
+    <string name="tv_connected_from">From: %1$s</string>
+    <string name="tv_action_play">Play</string>
+    <string name="tv_action_pause">Pause</string>
+    <string name="tv_action_previous">Previous</string>
+    <string name="tv_action_next">Next</string>
+    <string name="tv_action_lyrics">Lyrics</string>
+    <string name="tv_action_history">History</string>
+    <string name="tv_action_oled_clock">OLED Clock</string>
+    <string name="tv_badge_live">LIVE</string>
+
+    <string name="tv_cd_previous">Previous</string>
+    <string name="tv_cd_play">Play</string>
+    <string name="tv_cd_pause">Pause</string>
+    <string name="tv_cd_next">Next</string>
+    <string name="tv_cd_lyrics">Lyrics</string>
+    <string name="tv_cd_history">History</string>
+    <string name="tv_cd_settings">Settings</string>
+    <string name="tv_cd_oled">OLED Clock</string>
+
+    <string name="tv_drawer_title">WaveBridge Settings</string>
+    <string name="tv_drawer_section_eq">Equalizer</string>
+    <string name="tv_eq_original">Original</string>
+    <string name="tv_eq_warm_bass">Warm Bass</string>
+    <string name="tv_eq_voice">Voice</string>
+    <string name="tv_eq_night">Night</string>
+    <string name="tv_drawer_section_profile">Sync &amp; Bitrate</string>
+    <string name="tv_profile_music">Music (~160 ms)</string>
+    <string name="tv_profile_video">Video (Lip-Sync)</string>
+    <string name="tv_drawer_section_volume">TV Output Volume</string>
+    <string name="tv_drawer_volume_mode_stream">Stream (dB)</string>
+    <string name="tv_drawer_volume_mode_system">TV System</string>
+    <string name="tv_drawer_volume_down">-5%</string>
+    <string name="tv_drawer_volume_up">+5%</string>
+    <string name="tv_drawer_volume_mute_on">Mute: On</string>
+    <string name="tv_drawer_volume_mute_off">Mute: Off</string>
+    <string name="tv_drawer_volume_fixed_badge">System volume is fixed • Stream Gain active</string>
+    <string name="tv_drawer_section_effects">Sound &amp; Screen</string>
+    <string name="tv_drawer_night_drc">Night DRC: %1$s</string>
+    <string name="tv_drawer_loudness">Loudness: %1$s</string>
+    <string name="tv_drawer_oled_bg">AMOLED Black: %1$s</string>
+    <string name="tv_drawer_toslink">Optical Keep-Alive: %1$s</string>
+    <string name="tv_drawer_auto_ambient">Auto-OLED (2m): %1$s</string>
+    <string name="tv_toggle_on">On</string>
+    <string name="tv_toggle_off">Off</string>
+    <string name="tv_drawer_sleep_off">Timer: Off</string>
+    <string name="tv_drawer_sleep_active">Reset (%1$s)</string>
+    <string name="tv_drawer_sleep_15">15 min</string>
+    <string name="tv_drawer_sleep_30">30 min</string>
+    <string name="tv_drawer_sleep_60">60 min</string>
+    <string name="tv_drawer_oled_now">OLED Clock Now</string>
+    <string name="tv_drawer_close_back">Close (Back)</string>
+
+    <string name="tv_takeover_incoming">Incoming stream: %1$s</string>
+    <string name="tv_takeover_prompt">Switch audio to this device? (%1$ds)</string>
+    <string name="tv_takeover_accept">Switch</string>
+    <string name="tv_takeover_reject">Keep current</string>
+
+    <string name="tv_trust_incoming">New LAN device: %1$s</string>
+    <string name="tv_trust_prompt">Allow Wi-Fi audio from this device and trust it? (%1$ds)</string>
+    <string name="tv_trust_accept">Allow &amp; trust</string>
+    <string name="tv_trust_reject">Reject</string>
+
+    <string name="tv_history_title">Playback History</string>
+    <string name="tv_history_clear">Clear</string>
+    <string name="tv_history_back">Back</string>
+    <string name="tv_history_empty">No tracks played yet</string>
+
+    <string name="tv_lyrics_loading">Searching LRCLIB…</string>
+    <string name="tv_lyrics_not_found">No lyrics found</string>
+    <string name="tv_lyrics_error">LRCLIB error</string>
+    <string name="tv_lyrics_empty">Lyrics not loaded</string>
+
+    <string name="tv_diag_transport">Transport</string>
+    <string name="tv_diag_buffer">Buffer</string>
+    <string name="tv_diag_drops">Drops</string>
+    <string name="tv_diag_underruns">Underrun / Drift</string>
+    <string name="tv_diag_rtt">Network RTT</string>
+    <string name="tv_diag_waiting">Waiting</string>
+    <string name="tv_diag_checking">Checking…</string>
+
+    <string name="tv_lyrics_title">Lyrics</string>
+    <string name="tv_lyrics_badge_sync">Sync • %1$s</string>
+    <string name="tv_lyrics_badge_sync_short">Sync</string>
+    <string name="tv_lyrics_badge_text">Text • %1$s</string>
+    <string name="tv_lyrics_badge_text_short">Text</string>
+    <string name="tv_lyrics_badge_searching">Searching…</string>
+    <string name="tv_lyrics_empty_hint">No lyrics loaded. Check Auto-fetch LRCLIB in the phone app.</string>
+    <string name="tv_lyrics_show">Show lyrics</string>
+    <string name="tv_lyrics_hide">Hide lyrics</string>
+    <string name="tv_lyrics_offset_minus">−0.5 s</string>
+    <string name="tv_lyrics_offset_plus">+0.5 s</string>
+    <string name="tv_lyrics_offset_value">%1$s s</string>
+
+    <string name="tv_cd_artwork">Artwork</string>
+    <string name="tv_system_audio">System audio</string>
+    <string name="tv_phone_fallback_name">Phone</string>
+    <string name="tv_stream_title_fallback">Audio stream from phone</string>
+    <string name="tv_stream_subtitle_fallback">Active stream without metadata</string>
+    <string name="tv_ambient_title_fallback">Audio from phone</string>
+    <string name="tv_media_title_fallback">WaveBridge: Phone Audio</string>
+    <string name="tv_seek_scrubbing">Seek · %1$s</string>
+    <string name="tv_seek_hint">◄ / ► seek · OK</string>
+    <string name="tv_sleep_badge"> • Sleep %1$s</string>
+    <string name="tv_eq_chip">EQ: %1$s</string>
+    <string name="tv_profile_chip_video">Video · Low Latency (%1$d ms)</string>
+    <string name="tv_profile_chip_music">Music · Stable (%1$d ms)</string>
+    <string name="tv_chip_toslink_warm">TOSLINK Warm</string>
+    <string name="tv_kind_video">Video</string>
+    <string name="tv_kind_podcast">Podcast</string>
+    <string name="tv_kind_music">Music</string>
+
+    <string name="tv_notif_channel_name">WaveBridge TV Receiver</string>
+    <string name="tv_notif_connected">Connected: %1$s</string>
+    <string name="tv_notif_ready">WaveBridge TV ready to receive</string>
+    <string name="tv_notif_unavailable">unavailable</string>
+
+    <string name="tv_decoder_uninitialized">Not initialized</string>
+    <string name="tv_decoder_error">Error: %1$s: %2$s</string>
+    <string name="tv_decoder_reset_error">Decode error → reset: %1$s</string>
+
+    <string name="tv_ctrl_preempted">Preempted by another device</string>
+    <string name="tv_ctrl_preempt_timeout">Confirmation timed out</string>
+    <string name="tv_ctrl_switched">Receiver switched to another device</string>
+    <string name="tv_ctrl_allowed">Allowed</string>
+    <string name="tv_ctrl_rejected">Rejected on TV</string>
+    <string name="tv_ctrl_busy">Busy with another request</string>
+    <string name="tv_bitrate_lossless">Lossless</string>
+    <string name="tv_codec_pcm_lossless">PCM Lossless</string>
+    <string name="tv_cd_return_to_phone">Return audio to phone</string>
+    <string name="tv_drawer_return_audio">Audio to phone</string>
+    <string name="tv_ctrl_returned_to_phone">Audio returned to phone from TV</string>
+</resources>

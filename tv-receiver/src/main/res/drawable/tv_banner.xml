@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Matte dark graphite TV launcher surface -->
+    <path
+        android:fillColor="#141619"
+        android:pathData="M0,0h320v180h-320z" />
+    <path
+        android:fillColor="#1A1D21"
+        android:pathData="M18,14L302,14A14,14 0,0 1,316 28L316,152A14,14 0,0 1,302 166L18,166A14,14 0,0 1,4 152L4,28A14,14 0,0 1,18 14z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#2A3038" />
+    <!-- Centered Concept B acoustic bridge emblem -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M104,76L104,104M122,60L122,120"
+        android:strokeWidth="9.5"
+        android:strokeColor="#EDEFEA"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M140,90C146,53 161,53 167,90C173,127 188,127 194,90"
+        android:strokeWidth="9.5"
+        android:strokeColor="#EDEFEA"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#6FB3A0"
+        android:pathData="M217,90m-10,0a10,10 0,1 1,20 0a10,10 0,1 1,-20 0" />
+</vector>

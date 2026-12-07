@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WaveBridge</string>
+    <string name="phone_subtitle_connected">Connected to %1$s</string>
+    <string name="phone_subtitle_ready">Phone audio to TV</string>
+    <string name="phone_action_start_stream">Stream audio to TV</string>
+    <string name="phone_action_return_phone">Return to phone</string>
+    <string name="phone_action_setup_permissions">Grant permissions to start</string>
+    <string name="phone_chip_permissions">Permissions (%1$d)</string>
+    <string name="phone_chip_diagnostics">Diagnostics</string>
+    <string name="phone_action_allow">Allow</string>
+    <string name="phone_action_close">Close</string>
+    <string name="phone_action_grant">Grant</string>
+    <string name="phone_action_open_settings">Settings</string>
+    <string name="phone_notif_listener_banner">Allow Notification Access for WaveBridge to sync artwork and control playback from TV.</string>
+
+    <string name="phone_now_playing_empty">Waiting for an active media player</string>
+    <string name="phone_media_kind_video">Video</string>
+    <string name="phone_media_kind_music">Music</string>
+    <string name="phone_media_kind_podcast">Podcast</string>
+    <string name="phone_cd_previous">Previous</string>
+    <string name="phone_cd_play_pause">Play or pause</string>
+    <string name="phone_cd_next">Next</string>
+    <string name="phone_timeline_live">LIVE</string>
+
+    <string name="phone_lyrics_toggle">Lyrics (%1$s)</string>
+    <string name="phone_lyrics_autofetch">Auto-fetch LRCLIB</string>
+    <string name="phone_lyrics_status_sync">Sync</string>
+    <string name="phone_lyrics_status_plain">Text</string>
+    <string name="phone_lyrics_status_loading">Searching…</string>
+    <string name="phone_lyrics_status_not_found">None</string>
+    <string name="phone_lyrics_status_error">Error</string>
+    <string name="phone_lyrics_status_ready">Ready</string>
+    <string name="phone_lyrics_status_off">Off</string>
+    <string name="phone_lyrics_loading_body">Searching lyrics on LRCLIB…</string>
+    <string name="phone_lyrics_not_found_body">No lyrics found for this track.</string>
+    <string name="phone_lyrics_error_body">Failed to load lyrics from LRCLIB.</string>
+    <string name="phone_lyrics_retry">Retry</string>
+    <string name="phone_lyrics_waiting_on">Waiting for lyrics…</string>
+    <string name="phone_lyrics_waiting_off">Auto-fetch LRCLIB is disabled. Turn on the switch on the right to fetch lyrics.</string>
+
+    <string name="phone_volume_section_title">TV Output Volume</string>
+    <string name="phone_volume_mode_stream">Stream Gain (Optical)</string>
+    <string name="phone_volume_mode_system">TV System (CEC)</string>
+    <string name="phone_volume_fixed_notice">System TV volume is fixed on this device. Use Stream Gain for optical or AVR setups.</string>
+    <string name="phone_volume_bg_keys_label">Remote volume keys (background &amp; screen off)</string>
+    <string name="phone_volume_mp_limitation_note">Note: in MediaProjection mode, phone speakers also play audio. On the Home screen and in paused apps, volume keys control TV; inside active foreground players Android routes rockers to local playback (use Shizuku to mute the phone).</string>
+    <string name="phone_volume_muted">Muted</string>
+    <string name="phone_cd_mute_toggle">Toggle mute</string>
+
+    <string name="phone_section_target_tv">TV Receiver</string>
+    <string name="phone_target_none">No paired TVs found. Enter the receiver IPv4 below or enable Bluetooth.</string>
+    <string name="phone_label_lan_ipv4">Receiver IPv4 (LAN)</string>
+    <string name="phone_placeholder_lan_ipv4">e.g. 192.168.1.10</string>
+
+    <string name="phone_section_capture_mode">Audio Capture</string>
+    <string name="phone_capture_projection">MediaProjection</string>
+    <string name="phone_capture_projection_desc">Plays on phone and TV together</string>
+    <string name="phone_capture_shizuku">Shizuku (Silent)</string>
+    <string name="phone_capture_shizuku_desc">Mutes phone speakers while streaming</string>
+    <string name="phone_shizuku_grant_action">Authorize Shizuku</string>
+
+    <string name="phone_section_transport">Transport &amp; Profile</string>
+    <string name="phone_transport_auto">Auto (LAN first)</string>
+    <string name="phone_transport_bt">BT Only</string>
+    <string name="phone_transport_lan">LAN Only</string>
+    <string name="phone_profile_music">Music (~160 ms)</string>
+    <string name="phone_profile_video">Video (Lip-Sync)</string>
+    <string name="phone_label_opus_bitrate">Opus bitrate: %1$d kbps</string>
+
+    <string name="phone_section_sound_calls">Sound &amp; Calls</string>
+    <string name="phone_eq_original">Original</string>
+    <string name="phone_eq_warm_bass">Warm Bass</string>
+    <string name="phone_eq_voice">Clear Voice</string>
+    <string name="phone_eq_night">Night EQ</string>
+    <string name="phone_switch_night_drc">Night mode (DRC)</string>
+    <string name="phone_switch_loudness">Loudness compensation</string>
+    <string name="phone_switch_pause_call">Auto-pause on incoming call</string>
+    <string name="phone_switch_auto_dnd">Auto Do Not Disturb while streaming</string>
+    <string name="phone_auto_dnd_grant_hint">Grant Do Not Disturb policy access so WaveBridge can enable Priority interruptions.</string>
+    <string name="phone_shizuku_mmap_hint">Playing audio shows silence over Shizuku (likely AudioMmapOut / Hi-Res direct output). Switch to MediaProjection or disable direct/MMAP playback in your player.</string>
+
+    <string name="phone_perm_sheet_title">Permissions &amp; Setup</string>
+    <string name="phone_perm_mic">Microphone (RECORD_AUDIO)</string>
+    <string name="phone_perm_mic_desc">Required by Android for internal playback capture.</string>
+    <string name="phone_perm_bt">Bluetooth / Nearby devices</string>
+    <string name="phone_perm_bt_desc">For discovering and pairing TV receivers over BT RFCOMM.</string>
+    <string name="phone_perm_notif">Notifications</string>
+    <string name="phone_perm_notif_desc">Keeps the active stream alive in foreground status.</string>
+    <string name="phone_perm_nl">Notification listener</string>
+    <string name="phone_perm_nl_desc">Mirrors active track artwork, metadata, and remote buttons.</string>
+    <string name="phone_perm_battery">Unrestricted battery</string>
+    <string name="phone_perm_battery_desc">Prevents Doze pauses during screen-off listening.</string>
+
+    <string name="phone_diag_sheet_title">Stream Diagnostics</string>
+    <string name="phone_diag_transport">Transport</string>
+    <string name="phone_diag_codec">Codec</string>
+    <string name="phone_diag_bitrate">Bitrate</string>
+    <string name="phone_diag_rtt">Network RTT</string>
+    <string name="phone_diag_buffer">Receiver buffer</string>
+    <string name="phone_diag_drops">Late drops</string>
+    <string name="phone_diag_capture">Capture</string>
+    <string name="phone_diag_shizuku">Shizuku</string>
+
+    <string name="phone_shortcut_short">Stream to TV</string>
+    <string name="phone_shortcut_long">Stream audio to WaveBridge TV</string>
+    <string name="phone_tile_label">Audio to TV</string>
+    <string name="phone_nl_label">WaveBridge: media metadata</string>
+
+    <string name="phone_action_pause">Pause</string>
+    <string name="phone_action_play">Play</string>
+    <string name="phone_action_open_arrow">Open ›</string>
+    <string name="phone_action_done">Done</string>
+    <string name="phone_badge_ok">OK</string>
+    <string name="phone_badge_reconnecting">Reconnecting…</string>
+    <string name="phone_badge_live_transport">On Air • %1$s</string>
+    <string name="phone_badge_ready">Ready</string>
+    <string name="phone_hero_codec_rtt">%1$s • %2$d ms</string>
+    <string name="phone_status_ready">Ready to stream</string>
+    <string name="phone_status_connecting">Connecting to %1$s…</string>
+    <string name="phone_status_connected">Connected to %1$s</string>
+    <string name="phone_status_returned_to_phone">Audio returned to phone</string>
+    <string name="phone_status_projection_stopped">Screen capture stopped by system</string>
+    <string name="phone_status_projection_failed">Could not obtain MediaProjection token</string>
+    <string name="phone_status_shizuku_switched">Shizuku unavailable, switched to MediaProjection. Tap Stream audio to TV.</string>
+    <string name="phone_status_shizuku_loopback_failed">Shizuku loopback unavailable, switched to MediaProjection. Tap Stream audio to TV.</string>
+    <string name="phone_status_switched_mp">Switched to MediaProjection. Tap Stream audio to TV.</string>
+    <string name="phone_status_invalid_lan_ip">Enter a valid receiver IPv4 address for LAN mode</string>
+    <string name="phone_err_invalid_lan_ip">Invalid or empty LAN IP for LAN Only mode</string>
+    <string name="phone_status_standby_waiting">Waiting for TV (currently busy: %1$s)</string>
+    <string name="phone_status_another_device">another device</string>
+    <string name="phone_status_disconnected">Disconnected</string>
+    <string name="phone_status_reconnect_timeout">Reconnect timed out (60s)</string>
+    <string name="phone_status_searching_receiver">Searching receiver… (attempt %1$d)</string>
+    <string name="phone_status_preempted">Switched to another phone</string>
+    <string name="phone_status_denied_tv">Connection rejected on TV</string>
+    <string name="phone_status_closed">Connection closed</string>
+
+    <string name="phone_shizuku_card_title">Silent Phone (Shizuku)</string>
+    <string name="phone_shizuku_desc_granted">Shizuku active and authorized, mutes phone speakers</string>
+    <string name="phone_shizuku_desc_need_perm">Shizuku running, tap to grant permission</string>
+    <string name="phone_shizuku_desc_optional">Optional silent loopback via shell; falls back to MediaProjection if denied</string>
+    <string name="phone_shizuku_status_active">Active (Silent phone)</string>
+    <string name="phone_shizuku_status_connect_failed">Shizuku user service failed to connect</string>
+    <string name="phone_shizuku_err_fallback">Shizuku service disconnected, switched to MediaProjection</string>
+    <string name="phone_capture_label_mp">MediaProjection (phone and TV audio)</string>
+    <string name="phone_capture_label_shizuku">Shizuku (Silent phone)</string>
+
+    <string name="phone_section_latency_profile">Latency profile</string>
+    <string name="phone_section_transport_mode">Transport</string>
+    <string name="phone_section_eq_night">Equalizer &amp; night mode</string>
+    <string name="phone_perm_checklist_title">Permissions checklist &amp; diagnostics</string>
+    <string name="phone_perm_checklist_ready">All required permissions granted (optional: %1$d)</string>
+    <string name="phone_perm_checklist_missing">Setup required (%1$d required)</string>
+    <string name="phone_active_stream_fallback">Active media stream</string>
+    <string name="phone_diag_not_connected">Not connected</string>
+    <string name="phone_diag_unchecked">Not checked</string>
+    <string name="phone_diag_idle">Idle</string>
+    <string name="phone_diag_value_ms">%1$d ms</string>
+    <string name="phone_diag_last_error">Last event: %1$s</string>
+
+    <string name="phone_perm_sheet_header">Permissions &amp; Background</string>
+    <string name="phone_perm_row_mic">Microphone (system audio capture)</string>
+    <string name="phone_perm_row_bt">Bluetooth nearby devices</string>
+    <string name="phone_perm_row_notif">Playback notifications</string>
+    <string name="phone_perm_row_nl">Notification access (artwork / controls)</string>
+    <string name="phone_perm_row_shizuku">Shizuku (silent mode, opt.)</string>
+    <string name="phone_perm_row_battery">Unrestricted battery usage</string>
+    <string name="phone_perm_open_app_info">Open App Info (for ⋮)</string>
+    <string name="phone_restricted_guide">If Android 13+ blocks Notification Access or Accessibility with Restricted Setting: 1) Tap WaveBridge once in that list and dismiss the dialog; 2) Open Settings -> Apps -> WaveBridge -> ⋮ (top right) -> Allow restricted settings; 3) Return and enable the toggle.</string>
+
+    <string name="phone_readiness_core_mic">Microphone (RECORD_AUDIO, required by Android for playback capture)</string>
+    <string name="phone_readiness_core_bt">Bluetooth / Nearby devices</string>
+    <string name="phone_readiness_core_shizuku">Shizuku permission (or switch back to MediaProjection)</string>
+    <string name="phone_readiness_rec_nl">Notification access (for track titles, artwork, and TV remote)</string>
+    <string name="phone_readiness_rec_battery">Unrestricted background battery (prevents screen-off stalls)</string>
+    <string name="phone_readiness_rec_notif">Notifications (for quick-stop shade controls)</string>
+
+    <string name="phone_notif_channel_name">WaveBridge TV Stream</string>
+    <string name="phone_notif_title_reconnecting">Reconnecting to %1$s…</string>
+    <string name="phone_notif_title_active">Audio to TV • %1$s</string>
+    <string name="phone_toast_record_audio_required">Grant Microphone (RECORD_AUDIO) permission in WaveBridge</string>
+
+    <string name="phone_err_capture_unavailable">AudioPlaybackCapture unavailable: %1$s</string>
+    <string name="phone_err_capture_uninit">AudioPlaybackCapture not initialized (check RECORD_AUDIO)</string>
+    <string name="phone_err_capture_interrupted">Audio capture interrupted by OS (code %1$d)</string>
+    <string name="phone_err_capture_generic">Audio capture error: %1$s</string>
+    <string name="phone_err_shizuku_closed">Shizuku pipe closed</string>
+    <string name="phone_err_shizuku_bad_packet">Invalid Shizuku packet (%1$d)</string>
+    <string name="phone_err_shizuku_pipe_error">Shizuku pipe closed: %1$s</string>
+    <string name="phone_lyrics_offset_minus">−0.5 s</string>
+    <string name="phone_lyrics_offset_plus">+0.5 s</string>
+    <string name="phone_lyrics_offset_value">%1$s s</string>
+    <string name="phone_shizuku_mmap_reacquire">Reacquire stream</string>
+    <string name="phone_shizuku_mmap_reacquiring">Reacquiring stream…</string>
+    <string name="phone_bitrate_lossless">Lossless (PCM)</string>
+    <string name="phone_label_lossless_bitrate">Quality: Lossless (PCM, 48 kHz 16-bit)</string>
+    <string name="phone_label_lossless_bt_fallback">Lossless (PCM) → Opus %1$dk (Bluetooth fallback)</string>
+    <string name="phone_a11y_volume_label">WaveBridge Remote Volume Keys</string>
+    <string name="phone_a11y_volume_description">Forwards hardware volume key presses to the TV receiver only while WaveBridge is streaming with background volume keys enabled. Does not read screen content.</string>
+    <string name="phone_perm_row_a11y_volume">Accessibility: hardware volume keys over other apps</string>
+    <string name="phone_volume_a11y_status_on">Accessibility volume service: enabled (active in other players)</string>
+    <string name="phone_volume_a11y_status_off">Accessibility volume service: off (needed inside other playing apps)</string>
+    <string name="phone_volume_a11y_settings">Configure</string>
+</resources>

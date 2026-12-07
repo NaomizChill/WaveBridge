@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WaveBridge TV</string>
+    <string name="tv_idle_title">Готов к приёму звука</string>
+    <string name="tv_idle_bt_name">Имя Bluetooth</string>
+    <string name="tv_idle_bt_subtitle">Видно сопряжённому телефону по RFCOMM</string>
+    <string name="tv_idle_lan_ip">LAN адрес (IPv4)</string>
+    <string name="tv_idle_lan_subtitle">Порт %1$d • mDNS: _wavebridge._tcp</string>
+    <string name="tv_idle_paired">Сопряжены: %1$s</string>
+    <string name="tv_idle_none_paired">Нет сопряжённых устройств</string>
+    <string name="tv_action_bt_discoverable">Видимость BT</string>
+    <string name="tv_action_settings">Настройки</string>
+    <string name="tv_action_grant_bt">Разрешить доступ к Bluetooth</string>
+    <string name="tv_idle_hint">Декодер: %1$s • Открой WaveBridge на телефоне и нажми «Включить звук на ТВ»</string>
+
+    <string name="tv_waiting_title">Подключено • Ожидание метаданных</string>
+    <string name="tv_waiting_device">Источник: %1$s</string>
+    <string name="tv_connected_from">От: %1$s</string>
+    <string name="tv_action_play">Играть</string>
+    <string name="tv_action_pause">Пауза</string>
+    <string name="tv_action_previous">Предыдущий</string>
+    <string name="tv_action_next">Следующий</string>
+    <string name="tv_action_lyrics">Текст</string>
+    <string name="tv_action_history">История</string>
+    <string name="tv_action_oled_clock">OLED часы</string>
+    <string name="tv_badge_live">LIVE</string>
+
+    <string name="tv_cd_previous">Предыдущий</string>
+    <string name="tv_cd_play">Играть</string>
+    <string name="tv_cd_pause">Пауза</string>
+    <string name="tv_cd_next">Следующий</string>
+    <string name="tv_cd_lyrics">Текст</string>
+    <string name="tv_cd_history">История треков</string>
+    <string name="tv_cd_settings">Меню настроек</string>
+    <string name="tv_cd_oled">OLED часы</string>
+
+    <string name="tv_drawer_title">Настройки WaveBridge</string>
+    <string name="tv_drawer_section_eq">Эквалайзер</string>
+    <string name="tv_eq_original">Оригинал</string>
+    <string name="tv_eq_warm_bass">Тёплый бас</string>
+    <string name="tv_eq_voice">Голос</string>
+    <string name="tv_eq_night">Ночной</string>
+    <string name="tv_drawer_section_profile">Синхронизация и битрейт</string>
+    <string name="tv_profile_music">Музыка (~160мс)</string>
+    <string name="tv_profile_video">Видео (Мин. задержка)</string>
+    <string name="tv_drawer_section_volume">Громкость ТВ-выхода</string>
+    <string name="tv_drawer_volume_mode_stream">Поток (dB)</string>
+    <string name="tv_drawer_volume_mode_system">Система ТВ</string>
+    <string name="tv_drawer_volume_down">-5%</string>
+    <string name="tv_drawer_volume_up">+5%</string>
+    <string name="tv_drawer_volume_mute_on">Без звука: Вкл</string>
+    <string name="tv_drawer_volume_mute_off">Без звука: Выкл</string>
+    <string name="tv_drawer_volume_fixed_badge">Системная громкость фиксирована • работает Поток (dB)</string>
+    <string name="tv_drawer_section_effects">Звук и экран</string>
+    <string name="tv_drawer_night_drc">Ночной DRC: %1$s</string>
+    <string name="tv_drawer_loudness">Тонкомпенс.: %1$s</string>
+    <string name="tv_drawer_oled_bg">AMOLED чёрный: %1$s</string>
+    <string name="tv_drawer_toslink">Оптика активна: %1$s</string>
+    <string name="tv_drawer_auto_ambient">Авто-OLED (2м): %1$s</string>
+    <string name="tv_toggle_on">Вкл</string>
+    <string name="tv_toggle_off">Выкл</string>
+    <string name="tv_drawer_sleep_off">Таймер: Выкл</string>
+    <string name="tv_drawer_sleep_active">Сброс (%1$s)</string>
+    <string name="tv_drawer_sleep_15">15 мин</string>
+    <string name="tv_drawer_sleep_30">30 мин</string>
+    <string name="tv_drawer_sleep_60">60 мин</string>
+    <string name="tv_drawer_oled_now">OLED-часы сейчас</string>
+    <string name="tv_drawer_close_back">Закрыть (Назад)</string>
+
+    <string name="tv_takeover_incoming">Входящий поток: %1$s</string>
+    <string name="tv_takeover_prompt">Переключить звук на это устройство? (%1$d с)</string>
+    <string name="tv_takeover_accept">Переключить</string>
+    <string name="tv_takeover_reject">Оставить текущий</string>
+
+    <string name="tv_trust_incoming">Новое устройство по LAN: %1$s</string>
+    <string name="tv_trust_prompt">Разрешить приём звука по Wi-Fi с этого устройства и запомнить его? (%1$d с)</string>
+    <string name="tv_trust_accept">Разрешить</string>
+    <string name="tv_trust_reject">Отклонить</string>
+
+    <string name="tv_history_title">История воспроизведения</string>
+    <string name="tv_history_clear">Очистить</string>
+    <string name="tv_history_back">Назад</string>
+    <string name="tv_history_empty">Пока пусто</string>
+
+    <string name="tv_lyrics_loading">Поиск текста в LRCLIB…</string>
+    <string name="tv_lyrics_not_found">Текст не найден</string>
+    <string name="tv_lyrics_error">Ошибка LRCLIB</string>
+    <string name="tv_lyrics_empty">Текст не загружен</string>
+
+    <string name="tv_diag_transport">Транспорт</string>
+    <string name="tv_diag_buffer">Буфер</string>
+    <string name="tv_diag_drops">Потери / Скрыто</string>
+    <string name="tv_diag_underruns">Сбои / Дрейф</string>
+    <string name="tv_diag_rtt">RTT сети</string>
+    <string name="tv_diag_waiting">Ожидание</string>
+    <string name="tv_diag_checking">Проверка…</string>
+
+    <string name="tv_lyrics_title">Текст трека</string>
+    <string name="tv_lyrics_badge_sync">Синхр. • %1$s</string>
+    <string name="tv_lyrics_badge_sync_short">Синхр.</string>
+    <string name="tv_lyrics_badge_text">Текст • %1$s</string>
+    <string name="tv_lyrics_badge_text_short">Текст</string>
+    <string name="tv_lyrics_badge_searching">Поиск…</string>
+    <string name="tv_lyrics_empty_hint">Текст не загружен. Проверь «Автопоиск LRCLIB» в приложении на телефоне.</string>
+    <string name="tv_lyrics_show">Показать текст</string>
+    <string name="tv_lyrics_hide">Скрыть текст</string>
+    <string name="tv_lyrics_offset_minus">−0.5 с</string>
+    <string name="tv_lyrics_offset_plus">+0.5 с</string>
+    <string name="tv_lyrics_offset_value">%1$s с</string>
+
+    <string name="tv_cd_artwork">Обложка</string>
+    <string name="tv_system_audio">Системный звук</string>
+    <string name="tv_phone_fallback_name">Телефон</string>
+    <string name="tv_stream_title_fallback">Аудиопоток с телефона</string>
+    <string name="tv_stream_subtitle_fallback">Активный поток без метаданных</string>
+    <string name="tv_ambient_title_fallback">Звук с телефона</string>
+    <string name="tv_media_title_fallback">WaveBridge: Звук с телефона</string>
+    <string name="tv_seek_scrubbing">Перемотка · %1$s</string>
+    <string name="tv_seek_hint">◄ / ► перемотка · OK</string>
+    <string name="tv_sleep_badge"> • Таймер %1$s</string>
+    <string name="tv_eq_chip">Экв.: %1$s</string>
+    <string name="tv_profile_chip_video">Видео · Мин. задержка (%1$d мс)</string>
+    <string name="tv_profile_chip_music">Музыка · Стабильный (%1$d мс)</string>
+    <string name="tv_chip_toslink_warm">Оптика активна</string>
+    <string name="tv_kind_video">Видео</string>
+    <string name="tv_kind_podcast">Подкаст</string>
+    <string name="tv_kind_music">Музыка</string>
+
+    <string name="tv_notif_channel_name">WaveBridge TV Приём</string>
+    <string name="tv_notif_connected">Подключено: %1$s</string>
+    <string name="tv_notif_ready">WaveBridge TV готов к приёму</string>
+    <string name="tv_notif_unavailable">недоступен</string>
+
+    <string name="tv_decoder_uninitialized">Не инициализирован</string>
+    <string name="tv_decoder_error">Ошибка: %1$s: %2$s</string>
+    <string name="tv_decoder_reset_error">Ошибка декодера → сброс: %1$s</string>
+
+    <string name="tv_ctrl_preempted">Перехвачено другим устройством</string>
+    <string name="tv_ctrl_preempt_timeout">Истекло время ожидания</string>
+    <string name="tv_ctrl_switched">Приёмник переключён на другое устройство</string>
+    <string name="tv_ctrl_allowed">Принято</string>
+    <string name="tv_ctrl_rejected">Отклонено на ТВ</string>
+    <string name="tv_ctrl_busy">Занято другим запросом</string>
+    <string name="tv_bitrate_lossless">Lossless</string>
+    <string name="tv_codec_pcm_lossless">PCM Lossless</string>
+    <string name="tv_cd_return_to_phone">Вернуть звук на телефон</string>
+    <string name="tv_drawer_return_audio">Звук на телефон</string>
+    <string name="tv_ctrl_returned_to_phone">Звук возвращён на телефон с ТВ</string>
+</resources>
