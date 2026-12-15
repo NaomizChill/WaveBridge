@@ -90,6 +90,51 @@ class LyricsRepository(
         dispatchEmission(staged)
     }
 
+    suspend fun searchCandidates(queryOverride: String? = null): LrclibSearchResult {
+        val np = synchronized(lock) { currentNowPlaying }
+        if (np == null && queryOverride.isNullOrBlank()) {
+            return LrclibSearchResult.Candidates(emptyList())
+        }
+        return lrclibClient.searchCandidates(
+            title = np?.title.orEmpty(),
+            artist = np?.artist.orEmpty(),
+            queryOverride = queryOverride,
+            durationMs = np?.durationMs ?: 0L
+        )
+    }
+
+    fun applyManualCandidate(trackKey: String, candidate: LrclibSearchCandidate) {
+        if (trackKey.isBlank()) return
+        val payload = LrcParser.parse(
+            trackKey = trackKey,
+            syncedLrc = candidate.syncedLyrics,
+            plainLyrics = candidate.plainLyrics,
+            source = "LRCLIB"
+        )
+        if (payload.status != LyricsStatus.SYNCED && payload.status != LyricsStatus.PLAIN) {
+            return
+        }
+        val emission = synchronized(lock) {
+            memCache[trackKey] = payload
+            notFoundCachedAtMs.remove(trackKey)
+            if (currentTrackKey == trackKey) {
+                fetchJob?.cancel()
+                fetchJob = null
+                diskLookupJob?.cancel()
+                diskLookupJob = null
+                stageEmissionLocked(payload)
+            } else {
+                false to null
+            }
+        }
+        dispatchEmission(emission)
+        if (cacheDir != null) {
+            scope.launch(ioDispatcher) {
+                writeDiskCache(trackKey, payload)
+            }
+        }
+    }
+
     private fun resolveForTrack(nowPlaying: NowPlayingPayload?, metadataLyrics: LyricsPayload?) {
         if (nowPlaying == null) {
             val emission = synchronized(lock) {

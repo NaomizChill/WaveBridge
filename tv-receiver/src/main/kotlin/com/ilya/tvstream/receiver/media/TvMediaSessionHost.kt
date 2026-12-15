@@ -10,10 +10,12 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.SystemClock
 import com.ilya.tvstream.receiver.R
+import com.ilya.tvstream.receiver.ui.TvSourceDeviceUi
 import com.ilya.tvstream.receiver.ui.TvThemeExtractor
 import com.ilya.tvstream.shared.protocol.NowPlayingPayload
 import com.ilya.tvstream.shared.protocol.RemoteAction
 import com.ilya.tvstream.shared.protocol.RemoteCommandPayload
+import com.ilya.tvstream.shared.protocol.SourcePlatform
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +80,7 @@ class TvMediaSessionHost(
     private var nextArtId: Long = 1L
     private var pendingArtBytes: ByteArray? = null
     private var latestPendingNowPlaying: NowPlayingPayload? = null
+    private var latestPendingSourcePlatform: String = SourcePlatform.ANDROID
     private var lastPublishedSignature: PublishedMetaSignature? = null
     private var lastPublishedPlaybackSignature: PublishedPlaybackSignature? = null
     private var artDecodeJob: Job? = null
@@ -139,7 +142,8 @@ class TvMediaSessionHost(
         nowPlaying: NowPlayingPayload?,
         artworkBytes: ByteArray?,
         active: Boolean,
-        deferPendingArtwork: Boolean = false
+        deferPendingArtwork: Boolean = false,
+        sourcePlatform: String = SourcePlatform.ANDROID
     ) {
         val session = mediaSession ?: return
         if (session.isActive != active) {
@@ -155,6 +159,7 @@ class TvMediaSessionHost(
                 cachedArtId = 0L
                 pendingArtBytes = null
                 latestPendingNowPlaying = null
+                latestPendingSourcePlatform = SourcePlatform.ANDROID
                 lastPublishedMetadataForTest = null
                 lastPublishedSignature = null
                 publishPlaybackStateLocked(
@@ -178,6 +183,7 @@ class TvMediaSessionHost(
                 cachedArtId = 0L
                 pendingArtBytes = null
                 latestPendingNowPlaying = null
+                latestPendingSourcePlatform = SourcePlatform.ANDROID
                 publishPlaybackStateLocked(
                     session = session,
                     stateCode = PlaybackState.STATE_PLAYING,
@@ -185,7 +191,9 @@ class TvMediaSessionHost(
                     positionMs = PlaybackState.PLAYBACK_POSITION_UNKNOWN,
                     speed = 1.0f
                 )
-                val fallbackTitle = contextCompat.getString(R.string.tv_media_title_fallback)
+                val fallbackTitle = contextCompat.getString(
+                    TvSourceDeviceUi.resolve(sourcePlatform).mediaTitleFallbackRes
+                )
                 val sig = PublishedMetaSignature(
                     isFallback = true,
                     title = fallbackTitle,
@@ -227,6 +235,7 @@ class TvMediaSessionHost(
                 artDecodeJob = null
                 pendingArtBytes = null
                 latestPendingNowPlaying = null
+                latestPendingSourcePlatform = SourcePlatform.ANDROID
                 return@synchronized
             }
             var readyBitmap: Bitmap? = null
@@ -242,15 +251,18 @@ class TvMediaSessionHost(
                     cachedArtId = 0L
                     pendingArtBytes = null
                     latestPendingNowPlaying = null
+                    latestPendingSourcePlatform = SourcePlatform.ANDROID
                 }
                 bytesMatch(cachedArtBytes, artworkBytes) && cachedArtBitmap != null -> {
                     pendingArtBytes = null
                     latestPendingNowPlaying = null
+                    latestPendingSourcePlatform = SourcePlatform.ANDROID
                     readyBitmap = cachedArtBitmap
                     readyBitmapId = cachedArtId
                 }
                 artDecodeJob?.isActive == true && bytesMatch(pendingArtBytes, artworkBytes) -> {
                     latestPendingNowPlaying = nowPlaying
+                    latestPendingSourcePlatform = sourcePlatform
                     deferMetaPublish = true
                 }
                 else -> {
@@ -259,6 +271,7 @@ class TvMediaSessionHost(
                     val snapshotBytes = artworkBytes.copyOf()
                     pendingArtBytes = snapshotBytes
                     latestPendingNowPlaying = nowPlaying
+                    latestPendingSourcePlatform = sourcePlatform
                     deferMetaPublish = true
                     artDecodeJob = decodeScope.launch {
                         val bmp = runCatching { bitmapDecoder(snapshotBytes) }.getOrNull()
@@ -267,23 +280,29 @@ class TvMediaSessionHost(
                             if (!isActive || metadataGeneration != gen) return@synchronized
                             pendingArtBytes = null
                             val targetNowPlaying = latestPendingNowPlaying ?: nowPlaying
+                            val targetSourcePlatform = if (latestPendingNowPlaying != null) {
+                                latestPendingSourcePlatform
+                            } else {
+                                sourcePlatform
+                            }
                             latestPendingNowPlaying = null
+                            latestPendingSourcePlatform = SourcePlatform.ANDROID
                             val activeSession = mediaSession ?: return@synchronized
                             if (bmp == null) {
-                                publishMetadataLocked(activeSession, targetNowPlaying, null, 0L)
+                                publishMetadataLocked(activeSession, targetNowPlaying, null, 0L, targetSourcePlatform)
                                 return@synchronized
                             }
                             val artId = nextArtId++
                             cachedArtBytes = snapshotBytes
                             cachedArtBitmap = bmp
                             cachedArtId = artId
-                            publishMetadataLocked(activeSession, targetNowPlaying, bmp, artId)
+                            publishMetadataLocked(activeSession, targetNowPlaying, bmp, artId, targetSourcePlatform)
                         }
                     }
                 }
             }
             if (!deferMetaPublish) {
-                publishMetadataLocked(session, nowPlaying, readyBitmap, readyBitmapId)
+                publishMetadataLocked(session, nowPlaying, readyBitmap, readyBitmapId, sourcePlatform)
             }
         }
     }
@@ -335,11 +354,14 @@ class TvMediaSessionHost(
         session: MediaSession,
         nowPlaying: NowPlayingPayload,
         bitmap: Bitmap?,
-        bitmapId: Long
+        bitmapId: Long,
+        sourcePlatform: String
     ) {
+        val effectiveTitle = nowPlaying.title.takeIf { it.isNotBlank() }
+            ?: contextCompat.getString(TvSourceDeviceUi.resolve(sourcePlatform).mediaTitleFallbackRes)
         val sig = PublishedMetaSignature(
             isFallback = false,
-            title = nowPlaying.title,
+            title = effectiveTitle,
             artist = nowPlaying.artist,
             album = nowPlaying.album,
             durationMs = nowPlaying.durationMs,
@@ -349,7 +371,7 @@ class TvMediaSessionHost(
             return
         }
         val metaBuilder = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, nowPlaying.title)
+            .putString(MediaMetadata.METADATA_KEY_TITLE, effectiveTitle)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, nowPlaying.artist)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, nowPlaying.album)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, nowPlaying.durationMs)

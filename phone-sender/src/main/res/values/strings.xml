@@ -63,7 +63,8 @@
     <string name="phone_section_transport">Transport &amp; Profile</string>
     <string name="phone_transport_auto">Auto (LAN first)</string>
     <string name="phone_transport_bt">BT Only</string>
-    <string name="phone_transport_lan">LAN Only</string>
+    <string name="phone_transport_lan">Wi-Fi / LAN</string>
+    <string name="phone_transport_wifi_lan">Wi-Fi / LAN</string>
     <string name="phone_profile_music">Music (~160 ms)</string>
     <string name="phone_profile_video">Video (Lip-Sync)</string>
     <string name="phone_label_opus_bitrate">Opus bitrate: %1$d kbps</string>
@@ -125,8 +126,8 @@
     <string name="phone_status_shizuku_switched">Shizuku unavailable, switched to MediaProjection. Tap Stream audio to TV.</string>
     <string name="phone_status_shizuku_loopback_failed">Shizuku loopback unavailable, switched to MediaProjection. Tap Stream audio to TV.</string>
     <string name="phone_status_switched_mp">Switched to MediaProjection. Tap Stream audio to TV.</string>
-    <string name="phone_status_invalid_lan_ip">Enter a valid receiver IPv4 address for LAN mode</string>
-    <string name="phone_err_invalid_lan_ip">Invalid or empty LAN IP for LAN Only mode</string>
+    <string name="phone_status_invalid_lan_ip">Enter a valid receiver IPv4 address for Wi-Fi / LAN mode</string>
+    <string name="phone_err_invalid_lan_ip">Invalid or empty IP for Wi-Fi / LAN mode</string>
     <string name="phone_status_standby_waiting">Waiting for TV (currently busy: %1$s)</string>
     <string name="phone_status_another_device">another device</string>
     <string name="phone_status_disconnected">Disconnected</string>
@@ -205,4 +206,129 @@
     <string name="phone_support_title">Support project</string>
     <string name="phone_support_subtitle">Support development on Boosty</string>
     <string name="phone_support_no_browser">No browser app available to open Boosty</string>
+    <string name="phone_status_pairing_reset">TV LAN pairing reset</string>
+    <string name="phone_reset_pairing_title">Reset TV pairing</string>
+    <string name="phone_reset_pairing_confirm_title">Reset LAN pairing?</string>
+    <string name="phone_reset_pairing_confirm_body">WaveBridge will remove saved Wi-Fi trust keys and ask for approval on the TV on the next LAN connection.</string>
+    <string name="phone_action_cancel">Cancel</string>
+    <string name="phone_action_reset">Reset</string>
+
+    <string name="phone_eq_custom">Custom</string>
+    <string name="phone_eq_custom_reset">Reset (0 dB)</string>
+    <string name="phone_eq_custom_band_freq">%1$s Hz</string>
+    <string name="phone_eq_custom_band_db">%1$s dB</string>
+    <string name="phone_eq_custom_active_summary">Custom 5-band EQ active</string>
+
+    <string name="phone_video_sync_label">Video A/V sync offset: %1$s ms</string>
+    <string name="phone_video_sync_target_hint">Target Video buffer: %1$d ms</string>
+    <string name="phone_video_sync_reset">0 ms</string>
+
+    <string name="phone_section_tv_controls">TV screen &amp; sleep timer</string>
+    <string name="phone_tv_oled_enable">OLED Clock</string>
+    <string name="phone_tv_oled_wake">Wake screen</string>
+    <string name="phone_tv_sleep_off">Off</string>
+    <string name="phone_tv_sleep_15">15m</string>
+    <string name="phone_tv_sleep_30">30m</string>
+    <string name="phone_tv_sleep_60">60m</string>
+    <string name="phone_tv_sleep_remaining">Sleep timer: %1$s</string>
+
+    <string name="phone_lyrics_pick_other">Choose another</string>
+    <string name="phone_lyrics_picker_title">Choose lyrics on LRCLIB</string>
+    <string name="phone_lyrics_picker_query_hint">Track or artist</string>
+    <string name="phone_lyrics_picker_search">Search</string>
+    <string name="phone_lyrics_picker_searching">Searching LRCLIB…</string>
+    <string name="phone_lyrics_picker_empty">No lyrics candidates found</string>
+    <string name="phone_lyrics_tag_synced">[LRC]</string>
+    <string name="phone_lyrics_tag_plain">[Text]</string>
+
+    <string name="phone_ota_banner_title">WaveBridge %1$s available</string>
+    <string name="phone_ota_banner_action">Update</string>
+    <string name="phone_ota_row_title">App updates (v%1$s)</string>
+    <string name="phone_ota_check_now">Check for updates</string>
+    <string name="phone_ota_checking">Checking…</string>
+    <string name="phone_ota_auto_check">Check automatically once a day</string>
+    <string name="phone_ota_include_beta">Receive beta updates (pre-release)</string>
+    <string name="phone_ota_up_to_date">You have the latest version (%1$s)</string>
+    <string name="phone_ota_download_install">Download &amp; install</string>
+    <string name="phone_ota_downloading">Downloading: %1$d%%</string>
+    <string name="phone_ota_installing">Installing update…</string>
+    <string name="phone_ota_shizuku_ready">Silent install via Shizuku is available</string>
+    <string name="phone_ota_unknown_sources_title">Allow app installation</string>
+    <string name="phone_ota_unknown_sources_body">Allow WaveBridge to install APKs in Android settings, then return to finish updating.</string>
+    <string name="phone_ota_open_settings">Open Settings</string>
+    <string name="phone_ota_open_github">Open GitHub Releases</string>
+    <string name="phone_ota_release_notes_empty">Bug fixes and audio improvements.</string>
+
+    <string name="phone_support_dialog_title">Support project</string>
+    <string name="phone_support_dialog_note">All WaveBridge features are free. Support is voluntary and grants no extra features.</string>
+    <string name="phone_support_boosty_btn">Boosty (Russian &amp; international cards)</string>
+    <string name="phone_support_crypto_ton">USDT (TON)</string>
+    <string name="phone_support_crypto_trc20">USDT (TRC-20)</string>
+    <string name="phone_support_crypto_evm">USDT / USDC / ETH (Ethereum, Arbitrum, Base, Polygon, BNB)</string>
+    <string name="phone_support_copy_cd">Copy address</string>
+    <string name="phone_support_copied">Address copied</string>
+
+    <string name="phone_shizuku_grant_all">Grant all permissions via Shizuku</string>
+    <string name="phone_shizuku_granting">Granting permissions via Shizuku…</string>
+    <string name="phone_shizuku_grant_prompt_title">Apply permissions via Shizuku?</string>
+    <string name="phone_shizuku_grant_prompt_body">Shizuku access is active. WaveBridge can grant audio capture, Bluetooth, notifications, Notification Listener, Android 13+ restricted settings, and battery exemption — plus try enabling background volume keys.</string>
+    <string name="phone_shizuku_grant_prompt_apply">Grant all now</string>
+    <string name="phone_shizuku_grant_prompt_later">Not now</string>
+    <string name="phone_shizuku_result_all_ok">All permissions granted automatically</string>
+    <string name="phone_shizuku_result_partial">Applied automatically; blocked items need a manual toggle</string>
+    <string name="phone_shizuku_result_item_runtime">Runtime permissions (Mic, BT, Notifications)</string>
+    <string name="phone_shizuku_result_item_restricted">Android 13+ Restricted settings</string>
+    <string name="phone_shizuku_result_item_listener">Notification listener (now playing)</string>
+    <string name="phone_shizuku_result_item_battery">Battery optimization exemption</string>
+    <string name="phone_shizuku_result_item_a11y">Accessibility volume service</string>
+    <string name="phone_shizuku_result_a11y_manual">Blocked by firmware (MIUI/HyperOS) — enable manually in Accessibility</string>
+    <string name="phone_shizuku_result_error">Shizuku grant failed: %1$s</string>
+    <string name="phone_app_filter_title">Per-app audio filter</string>
+    <string name="phone_app_filter_mode_all">All media</string>
+    <string name="phone_app_filter_mode_include">Selected only</string>
+    <string name="phone_app_filter_mode_exclude">Exclude apps</string>
+    <string name="phone_app_filter_summary_all">Streaming all media, game &amp; navigation audio</string>
+    <string name="phone_app_filter_summary_include_names">Only: %1$s</string>
+    <string name="phone_app_filter_summary_exclude_names">Except: %1$s</string>
+    <string name="phone_app_filter_summary_none_selected">Select at least one app</string>
+    <string name="phone_app_filter_search_hint">Search apps or packages</string>
+    <string name="phone_app_filter_badge_playing">Playing</string>
+    <string name="phone_app_filter_badge_active">Media</string>
+    <string name="phone_app_filter_clear">Clear selection</string>
+    <string name="phone_app_filter_no_apps">No matching apps found</string>
+    <string name="phone_app_filter_all_hint">All phone media plays on TV. Switch to Selected or Exclude to keep voice messages, games, or notifications on your phone.</string>
+    <string name="phone_app_filter_empty_error">Select at least one installed app for Per-App audio capture</string>
+
+    <string name="phone_switch_mono">Mono downmix</string>
+    <string name="phone_switch_auto_leveler">Auto-leveler (smooth volume)</string>
+    <string name="phone_balance_label">L–R Balance: %1$s</string>
+    <string name="phone_balance_center">Center</string>
+    <string name="phone_balance_left_pct">L %1$d%%</string>
+    <string name="phone_balance_right_pct">R %1$d%%</string>
+    <string name="phone_balance_reset">Center</string>
+
+    <string name="phone_action_scan_qr">Scan TV QR</string>
+    <string name="phone_qr_scanner_title">Scan TV QR Code</string>
+    <string name="phone_qr_camera_hint">Point your camera at the QR code on the TV WaveBridge screen.</string>
+    <string name="phone_qr_camera_rationale">Camera permission is only used locally on your phone to scan the WaveBridge TV QR code.</string>
+    <string name="phone_qr_camera_unavailable">Camera preview unavailable on this device. Paste the link or TV IP below.</string>
+    <string name="phone_qr_allow_camera">Allow Camera</string>
+    <string name="phone_qr_manual_label">Or paste link / IP:port</string>
+    <string name="phone_qr_manual_placeholder">wavebridge://connect?host=192.168.1.9</string>
+    <string name="phone_qr_apply_button">Connect to address</string>
+    <string name="phone_qr_invalid_error">Enter a valid wavebridge://connect link or IPv4[:port]</string>
+    <string name="phone_qr_not_wavebridge">QR code is not a valid WaveBridge TV link</string>
+    <string name="phone_qr_connected_banner">TV target updated: %1$s</string>
+    <string name="phone_qr_deeplink_invalid">Invalid WaveBridge connection link</string>
+
+    <string name="phone_action_pin_shortcut">Pin TV shortcut</string>
+    <string name="phone_pinned_shortcut_short">Audio → %1$s</string>
+    <string name="phone_pinned_shortcut_long">Audio → %1$s</string>
+    <string name="phone_shortcut_pinned_toast">Home shortcut requested for %1$s</string>
+    <string name="phone_shortcut_unsupported_toast">Launcher does not support pinned shortcuts</string>
+    <string name="phone_widget_label">WaveBridge 1×1 Toggle</string>
+    <string name="phone_widget_desc">Toggle audio streaming to your last WaveBridge TV</string>
+    <string name="phone_widget_status_live">Live</string>
+    <string name="phone_widget_status_ready">TV Audio</string>
+    <string name="phone_widget_tap_toggle">Tap to toggle WaveBridge TV audio stream</string>
 </resources>

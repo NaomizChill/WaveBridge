@@ -3,16 +3,15 @@
     <string name="app_name">WaveBridge TV</string>
     <string name="tv_idle_title">准备接收音频</string>
     <string name="tv_idle_bt_name">蓝牙适配器名称</string>
-    <string name="tv_idle_bt_subtitle">已通过 RFCOMM 向已配对手机可见</string>
-    <string name="tv_idle_lan_ip">局域网地址 (IPv4)</string>
+    <string name="tv_idle_bt_subtitle">已通过 RFCOMM 向已配对设备可见</string>
+    <string name="tv_idle_lan_ip">Wi-Fi / LAN</string>
     <string name="tv_idle_lan_subtitle">端口 %1$d • mDNS: _wavebridge._tcp</string>
     <string name="tv_idle_paired">已配对：%1$s</string>
     <string name="tv_idle_none_paired">暂无已配对设备</string>
     <string name="tv_action_bt_discoverable">蓝牙可发现</string>
     <string name="tv_action_settings">设置</string>
     <string name="tv_action_grant_bt">允许蓝牙访问</string>
-    <string name="tv_idle_hint">解码器：%1$s • 在手机上打开 WaveBridge 并点击投送音频至电视</string>
-
+    <string name="tv_idle_hint">解码器：%1$s • 在手机或电脑上打开 WaveBridge 并连接至此电视</string>
     <string name="tv_waiting_title">已连接 • 等待曲目信息</string>
     <string name="tv_waiting_device">来源：%1$s</string>
     <string name="tv_connected_from">来自：%1$s</string>
@@ -24,7 +23,6 @@
     <string name="tv_action_history">历史</string>
     <string name="tv_action_oled_clock">OLED 时钟</string>
     <string name="tv_badge_live">直播</string>
-
     <string name="tv_cd_previous">上一曲</string>
     <string name="tv_cd_play">播放</string>
     <string name="tv_cd_pause">暂停</string>
@@ -33,7 +31,6 @@
     <string name="tv_cd_history">历史</string>
     <string name="tv_cd_settings">设置</string>
     <string name="tv_cd_oled">OLED 时钟</string>
-
     <string name="tv_drawer_title">WaveBridge 设置</string>
     <string name="tv_drawer_section_eq">均衡器</string>
     <string name="tv_eq_original">原声</string>
@@ -66,27 +63,22 @@
     <string name="tv_drawer_sleep_60">60 分钟</string>
     <string name="tv_drawer_oled_now">立即进入 OLED 时钟</string>
     <string name="tv_drawer_close_back">关闭（返回）</string>
-
     <string name="tv_takeover_incoming">新连接请求：%1$s</string>
     <string name="tv_takeover_prompt">切换音频至该设备？（%1$d 秒）</string>
     <string name="tv_takeover_accept">切换</string>
     <string name="tv_takeover_reject">保持当前</string>
-
     <string name="tv_trust_incoming">新局域网设备：%1$s</string>
     <string name="tv_trust_prompt">允许此设备通过 Wi-Fi 传输音频并设为信任？（%1$d 秒）</string>
     <string name="tv_trust_accept">允许并信任</string>
     <string name="tv_trust_reject">拒绝</string>
-
     <string name="tv_history_title">播放历史</string>
     <string name="tv_history_clear">清空</string>
     <string name="tv_history_back">返回</string>
     <string name="tv_history_empty">暂无记录</string>
-
     <string name="tv_lyrics_loading">正在从 LRCLIB 搜索歌词…</string>
     <string name="tv_lyrics_not_found">未找到歌词</string>
     <string name="tv_lyrics_error">LRCLIB 请求失败</string>
     <string name="tv_lyrics_empty">暂无歌词</string>
-
     <string name="tv_diag_transport">传输链路</string>
     <string name="tv_diag_buffer">缓冲</string>
     <string name="tv_diag_drops">丢包 / PLC</string>
@@ -94,7 +86,6 @@
     <string name="tv_diag_rtt">网络 RTT</string>
     <string name="tv_diag_waiting">等待连接</string>
     <string name="tv_diag_checking">检测中…</string>
-
     <string name="tv_lyrics_title">歌词</string>
     <string name="tv_lyrics_badge_sync">同步 • %1$s</string>
     <string name="tv_lyrics_badge_sync_short">同步</string>
@@ -102,22 +93,46 @@
     <string name="tv_lyrics_badge_text_short">文本</string>
     <string name="tv_lyrics_badge_searching">搜索中…</string>
     <string name="tv_lyrics_empty_hint">未加载歌词。请在手机端检查“LRCLIB 自动匹配”。</string>
+    <string name="tv_lyrics_empty_hint_windows">未加载歌词。请在电脑端应用中检查“LRCLIB 自动匹配”。</string>
+    <string name="tv_lyrics_empty_hint_steamos">未加载歌词。请在 Steam Deck 端应用中检查“LRCLIB 自动匹配”。</string>
+    <string name="tv_lyrics_empty_hint_linux">未加载歌词。请在 Linux 端应用中检查“LRCLIB 自动匹配”。</string>
+    <string name="tv_lyrics_empty_hint_macos">未加载歌词。请在 Mac 端应用中检查“LRCLIB 自动匹配”。</string>
+    <string name="tv_lyrics_empty_hint_device">未加载歌词。请在 WaveBridge 应用中检查“LRCLIB 自动匹配”。</string>
     <string name="tv_lyrics_show">显示歌词</string>
     <string name="tv_lyrics_hide">隐藏歌词</string>
     <string name="tv_lyrics_offset_minus">−0.5秒</string>
     <string name="tv_lyrics_offset_plus">+0.5秒</string>
     <string name="tv_lyrics_offset_value">%1$s秒</string>
-
     <string name="tv_cd_artwork">专辑封面</string>
     <string name="tv_system_audio">系统音频</string>
     <string name="tv_phone_fallback_name">手机</string>
+    <string name="tv_windows_fallback_name">电脑</string>
+    <string name="tv_steamos_fallback_name">Steam Deck</string>
+    <string name="tv_linux_fallback_name">Linux</string>
+    <string name="tv_macos_fallback_name">Mac</string>
+    <string name="tv_device_fallback_name">设备</string>
     <string name="tv_stream_title_fallback">来自手机的音频流</string>
+    <string name="tv_stream_title_fallback_windows">来自电脑的音频流</string>
+    <string name="tv_stream_title_fallback_steamos">来自 Steam Deck 的音频流</string>
+    <string name="tv_stream_title_fallback_linux">来自 Linux 的音频流</string>
+    <string name="tv_stream_title_fallback_macos">来自 Mac 的音频流</string>
+    <string name="tv_stream_title_fallback_device">来自设备的音频流</string>
     <string name="tv_stream_subtitle_fallback">正在播放（无曲目元数据）</string>
     <string name="tv_ambient_title_fallback">手机音频</string>
+    <string name="tv_ambient_title_fallback_windows">电脑音频</string>
+    <string name="tv_ambient_title_fallback_steamos">Steam Deck 音频</string>
+    <string name="tv_ambient_title_fallback_linux">Linux 音频</string>
+    <string name="tv_ambient_title_fallback_macos">Mac 音频</string>
+    <string name="tv_ambient_title_fallback_device">设备音频</string>
     <string name="tv_media_title_fallback">WaveBridge：手机音频</string>
+    <string name="tv_media_title_fallback_windows">WaveBridge：电脑音频</string>
+    <string name="tv_media_title_fallback_steamos">WaveBridge：Steam Deck 音频</string>
+    <string name="tv_media_title_fallback_linux">WaveBridge：Linux 音频</string>
+    <string name="tv_media_title_fallback_macos">WaveBridge：Mac 音频</string>
+    <string name="tv_media_title_fallback_device">WaveBridge：设备音频</string>
     <string name="tv_seek_scrubbing">定位 · %1$s</string>
     <string name="tv_seek_hint">◄ / ► 快进/倒退 · OK</string>
-    <string name="tv_sleep_badge"> • 定时 %1$s</string>
+    <string name="tv_sleep_badge">• 定时 %1$s</string>
     <string name="tv_eq_chip">均衡器：%1$s</string>
     <string name="tv_profile_chip_video">视频 · 低延迟 (%1$d ms)</string>
     <string name="tv_profile_chip_music">音乐 · 稳定 (%1$d ms)</string>
@@ -125,16 +140,13 @@
     <string name="tv_kind_video">视频</string>
     <string name="tv_kind_podcast">播客</string>
     <string name="tv_kind_music">音乐</string>
-
     <string name="tv_notif_channel_name">WaveBridge TV 接收服务</string>
     <string name="tv_notif_connected">已连接：%1$s</string>
     <string name="tv_notif_ready">WaveBridge TV 已就绪</string>
     <string name="tv_notif_unavailable">不可用</string>
-
     <string name="tv_decoder_uninitialized">未初始化</string>
     <string name="tv_decoder_error">错误：%1$s: %2$s</string>
     <string name="tv_decoder_reset_error">解码错误 → 已重置：%1$s</string>
-
     <string name="tv_ctrl_preempted">已被其他设备接管</string>
     <string name="tv_ctrl_preempt_timeout">确认超时</string>
     <string name="tv_ctrl_switched">接收端已切换至其他设备</string>
@@ -144,6 +156,84 @@
     <string name="tv_bitrate_lossless">Lossless</string>
     <string name="tv_codec_pcm_lossless">PCM Lossless</string>
     <string name="tv_cd_return_to_phone">切回手机外放</string>
+    <string name="tv_cd_return_to_windows">切回电脑播放</string>
+    <string name="tv_cd_return_to_steamos">切回 Steam Deck 播放</string>
+    <string name="tv_cd_return_to_linux">切回 Linux 播放</string>
+    <string name="tv_cd_return_to_macos">切回 Mac 播放</string>
+    <string name="tv_cd_return_to_device">切回原设备播放</string>
     <string name="tv_drawer_return_audio">切回手机</string>
+    <string name="tv_drawer_return_audio_windows">切回电脑</string>
+    <string name="tv_drawer_return_audio_steamos">切回 Steam Deck</string>
+    <string name="tv_drawer_return_audio_linux">切回 Linux</string>
+    <string name="tv_drawer_return_audio_macos">切回 Mac</string>
+    <string name="tv_drawer_return_audio_device">切回设备</string>
     <string name="tv_ctrl_returned_to_phone">已从电视切回手机播放</string>
+    <string name="tv_ctrl_returned_to_windows">已从电视切回电脑播放</string>
+    <string name="tv_ctrl_returned_to_steamos">已从电视切回 Steam Deck 播放</string>
+    <string name="tv_ctrl_returned_to_linux">已从电视切回 Linux 播放</string>
+    <string name="tv_ctrl_returned_to_macos">已从电视切回 Mac 播放</string>
+    <string name="tv_ctrl_returned_to_device">已从电视切回设备播放</string>
+    <string name="tv_eq_custom">自定义</string>
+    <string name="tv_drawer_lyrics_size">歌词字号：%1$s</string>
+    <string name="tv_lyrics_size_compact">紧凑</string>
+    <string name="tv_lyrics_size_normal">标准</string>
+    <string name="tv_lyrics_size_large">大号</string>
+    <string name="tv_drawer_forget_phones">清除信任设备</string>
+    <string name="tv_drawer_forget_confirm_title">清除已信任设备？</string>
+    <string name="tv_drawer_forget_confirm_body">确定移除已保存的 Wi-Fi 信任密钥并断开当前连接吗？</string>
+    <string name="tv_action_forget">清除</string>
+    <string name="tv_action_cancel">取消</string>
+    <string name="tv_action_close">关闭</string>
+    <string name="tv_ota_badge_available">可更新 %1$s</string>
+    <string name="tv_ota_check_button">应用更新</string>
+    <string name="tv_ota_dialog_title">WaveBridge TV 更新 (v%1$s)</string>
+    <string name="tv_ota_auto_check">每日自动检查：%1$s</string>
+    <string name="tv_ota_beta_toggle">接收测试版：%1$s</string>
+    <string name="tv_ota_check_now">立即检查</string>
+    <string name="tv_ota_checking">正在检查 GitHub Releases…</string>
+    <string name="tv_ota_up_to_date">已是最新版本 (%1$s)</string>
+    <string name="tv_ota_download_install">下载并安装 (%1$s)</string>
+    <string name="tv_ota_downloading">下载中… %1$d%%</string>
+    <string name="tv_ota_cancel_download">取消下载</string>
+    <string name="tv_ota_unknown_sources_title">需要安装权限</string>
+    <string name="tv_ota_unknown_sources_body">请在 Android TV 设置中允许 WaveBridge 安装 APK 更新，然后返回。</string>
+    <string name="tv_ota_open_settings">打开设置</string>
+    <string name="tv_ota_open_github">打开 GitHub Releases</string>
+    <string name="tv_ota_no_browser">此电视上未找到浏览器</string>
+    <string name="tv_action_permissions">电视权限</string>
+    <string name="tv_perm_dialog_title">电视权限说明</string>
+    <string name="tv_perm_dialog_subtitle">Wi-Fi / 局域网音频立即可用，仅按需授予其余权限。</string>
+    <string name="tv_perm_wifi_title">Wi-Fi / 局域网音频</string>
+    <string name="tv_perm_wifi_desc">无需任何额外权限，直接通过家庭网络接收音频。</string>
+    <string name="tv_perm_bt_title">蓝牙（连接与可发现）</string>
+    <string name="tv_perm_bt_desc">仅在无 Wi-Fi 时通过蓝牙接收音频需要（可跳过）。</string>
+    <string name="tv_perm_notif_title">通知权限 (Android 13+)</string>
+    <string name="tv_perm_notif_desc">防止系统在后台关闭音频接收服务。</string>
+    <string name="tv_perm_install_title">安装更新包</string>
+    <string name="tv_perm_install_desc">仅在日后直接从电视更新 OTA 时需要。</string>
+    <string name="tv_perm_status_ready">就绪</string>
+    <string name="tv_perm_status_granted">已授予</string>
+    <string name="tv_perm_status_optional">可选</string>
+    <string name="tv_perm_status_missing">建议开启</string>
+    <string name="tv_perm_status_later">稍后</string>
+    <string name="tv_perm_grant_needed">授予所需权限</string>
+    <string name="tv_perm_skip_wifi_only">仅 Wi-Fi（跳过）</string>
+    <string name="tv_perm_open_install_settings">允许安装</string>
+    <string name="tv_transport_wifi_lan">Wi-Fi / LAN</string>
+    <string name="tv_drawer_mono">单声道: %1$s</string>
+    <string name="tv_drawer_auto_leveler">自动电平: %1$s</string>
+    <string name="tv_drawer_balance_center">平衡: C</string>
+    <string name="tv_drawer_balance_left">平衡: L%1$d</string>
+    <string name="tv_drawer_balance_right">平衡: R%1$d</string>
+    <string name="tv_action_support">支持</string>
+    <string name="tv_qr_card_label">QR</string>
+    <string name="tv_qr_cd">Wi-Fi / LAN 快速连接二维码</string>
+    <string name="tv_qr_dialog_title">在 WaveBridge 中扫码</string>
+    <string name="tv_qr_dialog_hint">在手机或电脑上打开 WaveBridge 并扫描二维码，或手动输入 Wi-Fi / LAN 地址。</string>
+    <string name="tv_support_dialog_title">支持 WaveBridge</string>
+    <string name="tv_support_dialog_note">WaveBridge 免费且开源。使用相机扫描二维码即可自愿打赏支持。</string>
+    <string name="tv_support_boosty">Boosty</string>
+    <string name="tv_support_usdt_ton">USDT (TON)</string>
+    <string name="tv_support_usdt_trc20">USDT (TRC-20)</string>
+    <string name="tv_support_evm">USDT/ETH (EVM)</string>
 </resources>

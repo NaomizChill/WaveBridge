@@ -36,6 +36,7 @@ import com.ilya.tvstream.receiver.media.TvMediaSessionHost
 import com.ilya.tvstream.receiver.network.LanAddressResolver
 import com.ilya.tvstream.receiver.transport.ReceiverServerCallbacks
 import com.ilya.tvstream.receiver.transport.ReceiverStreamServer
+import com.ilya.tvstream.receiver.ui.TvSourceDeviceUi
 import com.ilya.tvstream.shared.audio.DspConfig
 import com.ilya.tvstream.shared.protocol.AudioFramePacket
 import com.ilya.tvstream.shared.protocol.EqPreset
@@ -46,6 +47,7 @@ import com.ilya.tvstream.shared.protocol.NowPlayingPayload
 import com.ilya.tvstream.shared.protocol.ProfileUpdatePayload
 import com.ilya.tvstream.shared.protocol.RemoteAction
 import com.ilya.tvstream.shared.protocol.RemoteCommandPayload
+import com.ilya.tvstream.shared.protocol.SourcePlatform
 import com.ilya.tvstream.shared.protocol.TvVolumeMode
 import com.ilya.tvstream.shared.protocol.VolumeControlPayload
 import java.util.concurrent.ArrayBlockingQueue
@@ -86,7 +88,9 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
     private lateinit var coordinator: TvReceiverCoordinator
     private var partialWakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var activeWifiLockMode: Int? = null
     @Volatile private var isSessionActiveForLock: Boolean = false
+    @Volatile private var isSessionLanForLock: Boolean = false
     private var connectivityManager: ConnectivityManager? = null
     private lateinit var systemVolumeController: TvSystemVolumeController
     private lateinit var historyStore: TvHistoryStore
@@ -146,12 +150,32 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
             ?: TvVolumeMode.STREAM_GAIN
         val initialVolumePercent = prefs.getInt(KEY_VOLUME_PERCENT, 100).coerceIn(0, 100)
         val initialVolumeMuted = prefs.getBoolean(KEY_VOLUME_MUTED, false)
+        val initialLyricsFontSize = prefs.getString(KEY_LYRICS_FONT_SIZE, null)
+            ?.let { runCatching { LyricsFontSize.valueOf(it) }.getOrNull() }
+            ?: LyricsFontSize.NORMAL
+        val trustPrefs = getSharedPreferences("wavebridge_tv_trust", Context.MODE_PRIVATE)
+        val initialTrustedCount = trustPrefs.getStringSet("trusted_tcp_device_ids", emptySet()).orEmpty().size
+        val initialMono = prefs.getBoolean(KEY_MONO_ENABLED, false)
+        val initialBalance = prefs.getFloat(KEY_STEREO_BALANCE, 0f)
+        val initialAutoLeveler = prefs.getBoolean(KEY_AUTO_LEVELER_ENABLED, false)
 
         coordinator = TvReceiverCoordinator(
             effects = object : TvCoordinatorEffects {
                 override fun configureAudio(profile: LatencyProfile, isLanTransport: Boolean, dspConfig: DspConfig) {
+                    isSessionLanForLock = isLanTransport
                     outputEngine.configureProfile(profile, isLanTransport, dspConfig)
-                    syncWifiLockForProfile(active = isSessionActiveForLock, profile = profile)
+                    syncWifiLockForProfile(active = isSessionActiveForLock, profile = profile, isLan = isLanTransport)
+                }
+
+                override fun configureAudio(
+                    profile: LatencyProfile,
+                    isLanTransport: Boolean,
+                    dspConfig: DspConfig,
+                    videoSyncOffsetMs: Int
+                ) {
+                    isSessionLanForLock = isLanTransport
+                    outputEngine.configureProfile(profile, isLanTransport, dspConfig, videoSyncOffsetMs)
+                    syncWifiLockForProfile(active = isSessionActiveForLock, profile = profile, isLan = isLanTransport)
                 }
 
                 override fun setToslinkKeepAlive(enabled: Boolean) {
@@ -165,6 +189,10 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
                 override fun resetAudioBuffer() = outputEngine.resetBufferForStreamEnd()
 
                 override fun sendProfileUpdate(update: ProfileUpdatePayload) = streamServer.sendProfileUpdate(update)
+
+                override fun pushImmediateHeartbeat() = streamServer.pushImmediateHeartbeat()
+
+                override fun forgetAllTrustedPhones() = streamServer.forgetAllTrustedPhones()
 
                 override fun sendRemoteCommand(cmd: RemoteCommandPayload) = streamServer.sendRemoteCommand(cmd)
 
@@ -181,12 +209,33 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
                     artworkBytes: ByteArray?,
                     deferPendingArtwork: Boolean
                 ) {
+                    onSessionMediaStateChanged(
+                        connected = connected,
+                        nowPlaying = nowPlaying,
+                        artworkBytes = artworkBytes,
+                        deferPendingArtwork = deferPendingArtwork,
+                        sourcePlatform = SourcePlatform.ANDROID
+                    )
+                }
+
+                override fun onSessionMediaStateChanged(
+                    connected: Boolean,
+                    nowPlaying: NowPlayingPayload?,
+                    artworkBytes: ByteArray?,
+                    deferPendingArtwork: Boolean,
+                    sourcePlatform: String
+                ) {
                     isSessionActiveForLock = connected
                     if (connected) {
                         acquirePartialWakeLock()
-                        syncWifiLockForProfile(active = true, profile = coordinator.uiState.value.latencyProfile)
+                        syncWifiLockForProfile(
+                            active = true,
+                            profile = coordinator.uiState.value.latencyProfile,
+                            isLan = isSessionLanForLock
+                        )
                         mediaSessionHost.requestFocusIfNeeded()
                     } else {
+                        isSessionLanForLock = false
                         releasePartialWakeLock()
                         mediaSessionHost.abandonFocus()
                     }
@@ -194,7 +243,8 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
                         nowPlaying = nowPlaying,
                         artworkBytes = artworkBytes,
                         active = connected,
-                        deferPendingArtwork = deferPendingArtwork
+                        deferPendingArtwork = deferPendingArtwork,
+                        sourcePlatform = sourcePlatform
                     )
                 }
 
@@ -235,11 +285,34 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
                     volumePercent: Int,
                     muted: Boolean
                 ) {
+                    saveReceiverSettings(autoAmbientEnabled, volumeMode, volumePercent, muted, LyricsFontSize.NORMAL)
+                }
+
+                override fun saveReceiverSettings(
+                    autoAmbientEnabled: Boolean,
+                    volumeMode: TvVolumeMode,
+                    volumePercent: Int,
+                    muted: Boolean,
+                    lyricsFontSize: LyricsFontSize
+                ) {
                     prefs.edit {
                         putBoolean(KEY_AUTO_AMBIENT_ENABLED, autoAmbientEnabled)
                         putString(KEY_VOLUME_MODE, volumeMode.name)
                         putInt(KEY_VOLUME_PERCENT, volumePercent.coerceIn(0, 100))
                         putBoolean(KEY_VOLUME_MUTED, muted)
+                        putString(KEY_LYRICS_FONT_SIZE, lyricsFontSize.name)
+                    }
+                }
+
+                override fun saveReceiverDspExtras(
+                    monoEnabled: Boolean,
+                    balance: Float,
+                    autoLevelerEnabled: Boolean
+                ) {
+                    prefs.edit {
+                        putBoolean(KEY_MONO_ENABLED, monoEnabled)
+                        putFloat(KEY_STEREO_BALANCE, balance)
+                        putBoolean(KEY_AUTO_LEVELER_ENABLED, autoLevelerEnabled)
                     }
                 }
 
@@ -261,6 +334,11 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
             initialVolumeMode = initialVolumeMode,
             initialVolumePercent = initialVolumePercent,
             initialVolumeMuted = initialVolumeMuted,
+            initialLyricsFontSize = initialLyricsFontSize,
+            initialTrustedPhoneCount = initialTrustedCount,
+            initialMonoEnabled = initialMono,
+            initialBalance = initialBalance,
+            initialAutoLevelerEnabled = initialAutoLeveler,
             deferHistoryPersistUntilRestored = true
         )
 
@@ -353,7 +431,10 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
             hasBtPermission = hasBt,
             btAdapterName = streamServer.readAdapterName(hasBt),
             lanIpAddress = LanAddressResolver.resolveCurrentLanIpv4(),
-            pairedPhones = streamServer.readBondedPhoneNames(hasBt)
+            pairedPhones = streamServer.readBondedPhoneNames(hasBt),
+            hasBtAdvertisePermission = hasBluetoothAdvertisePermission(),
+            hasPostNotificationsPermission = hasPostNotificationsPermission(),
+            canInstallUpdatesPermission = canInstallUpdatesPermission()
         )
     }
 
@@ -364,6 +445,25 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
             true
         }
     }
+
+    private fun hasBluetoothAdvertisePermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun hasPostNotificationsPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun canInstallUpdatesPermission(): Boolean =
+        runCatching { packageManager.canRequestPackageInstalls() }.getOrDefault(true)
 
     private fun promoteForeground(hasBtPermission: Boolean) {
         val notif = buildNotification(uiState.value)
@@ -378,14 +478,23 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
         )
     }
 
-    private fun buildNotification(state: TvReceiverUiState): Notification {
+    internal fun buildNotification(state: TvReceiverUiState): Notification {
+        val sourceUi = TvSourceDeviceUi.resolve(state.connectedSourcePlatform)
         val title = if (state.isConnected) {
-            getString(R.string.tv_notif_connected, state.connectedDeviceName ?: getString(R.string.tv_phone_fallback_name))
+            val fallbackName = getString(sourceUi.fallbackDeviceNameRes)
+            getString(
+                R.string.tv_notif_connected,
+                state.connectedDeviceName?.takeIf { it.isNotBlank() } ?: fallbackName
+            )
         } else {
             getString(R.string.tv_notif_ready)
         }
-        val text = state.nowPlaying?.let { "${it.title} — ${it.artist}" }
-            ?: "BT: ${state.btAdapterName} • LAN: ${state.lanIpAddress ?: getString(R.string.tv_notif_unavailable)}"
+        val text = state.nowPlaying?.let { np ->
+            val effectiveTitle = np.title.takeIf { it.isNotBlank() }
+                ?: getString(sourceUi.streamTitleFallbackRes)
+            val effectiveArtist = np.artist.takeIf { it.isNotBlank() }
+            if (effectiveArtist != null) "$effectiveTitle — $effectiveArtist" else effectiveTitle
+        } ?: "BT: ${state.btAdapterName} • ${getString(R.string.tv_transport_wifi_lan)}: ${state.lanIpAddress ?: getString(R.string.tv_notif_unavailable)}"
 
         val builder = Notification.Builder(this, CHANNEL_ID)
         return builder
@@ -412,8 +521,14 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
     fun sendRemoteCommand(cmd: RemoteCommandPayload, fromUserInput: Boolean = true) =
         coordinator.sendRemoteCommand(cmd, fromUserInput)
     fun selectEqPreset(preset: EqPreset) = coordinator.selectEqPreset(preset)
+    fun selectCustomEq() = coordinator.selectCustomEq()
+    fun setLyricsFontSize(size: LyricsFontSize) = coordinator.setLyricsFontSize(size)
+    fun forgetTrustedPhones() = coordinator.forgetTrustedPhones()
     fun setNightDrcEnabled(enabled: Boolean) = coordinator.setNightDrcEnabled(enabled)
     fun setLoudnessEnabled(enabled: Boolean) = coordinator.setLoudnessEnabled(enabled)
+    fun setMonoEnabled(enabled: Boolean) = coordinator.setMonoEnabled(enabled)
+    fun stepBalance(delta: Float, resetToCenter: Boolean = false) = coordinator.stepBalance(delta, resetToCenter)
+    fun setAutoLevelerEnabled(enabled: Boolean) = coordinator.setAutoLevelerEnabled(enabled)
     fun setLatencyProfile(profile: LatencyProfile) = coordinator.setLatencyProfile(profile)
     fun selectBitrateKbps(bitrateKbps: Int) = coordinator.selectBitrateKbps(bitrateKbps)
     fun setAutoAmbientEnabled(enabled: Boolean) = coordinator.setAutoAmbientEnabled(enabled)
@@ -441,8 +556,33 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
         bitrateKbps: Int,
         codecLabel: String
     ) {
+        onSessionActiveChanged(
+            activeDeviceName = activeDeviceName,
+            isLan = isLan,
+            latencyProfile = latencyProfile,
+            bitrateKbps = bitrateKbps,
+            codecLabel = codecLabel,
+            sourcePlatform = SourcePlatform.ANDROID
+        )
+    }
+
+    override fun onSessionActiveChanged(
+        activeDeviceName: String?,
+        isLan: Boolean,
+        latencyProfile: LatencyProfile,
+        bitrateKbps: Int,
+        codecLabel: String,
+        sourcePlatform: String
+    ) {
         serviceScope.launch {
-            coordinator.onSessionActiveChanged(activeDeviceName, isLan, latencyProfile, bitrateKbps, codecLabel)
+            coordinator.onSessionActiveChanged(
+                activeDeviceName = activeDeviceName,
+                isLan = isLan,
+                latencyProfile = latencyProfile,
+                bitrateKbps = bitrateKbps,
+                codecLabel = codecLabel,
+                sourcePlatform = sourcePlatform
+            )
         }
     }
 
@@ -492,6 +632,15 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
         serviceScope.launch { coordinator.onHeartbeatUpdated(rttMs, transportLabel) }
     }
 
+    override fun onRemoteHeartbeatCommands(ping: HeartbeatPayload) {
+        // Apply synchronously before ReceiverStreamServer builds the immediate HEARTBEAT_PONG.
+        coordinator.onRemoteHeartbeatCommands(ping)
+    }
+
+    override fun onTrustedPhonesChanged(count: Int) {
+        serviceScope.launch { coordinator.onTrustedPhonesChanged(count) }
+    }
+
     override fun onTakeoverPrompt(pendingDeviceName: String?, remainingSec: Int) {
         serviceScope.launch { coordinator.onTakeoverPrompt(pendingDeviceName, remainingSec) }
     }
@@ -518,12 +667,29 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
         }
     }
 
-    private fun syncWifiLockForProfile(active: Boolean, profile: LatencyProfile) {
-        if (active && profile == LatencyProfile.VIDEO) {
+    private fun syncWifiLockForProfile(
+        active: Boolean,
+        profile: LatencyProfile,
+        isLan: Boolean = isSessionLanForLock
+    ) {
+        if (active && isLan) {
+            val desiredMode = wifiLockModeForProfile(profile, Build.VERSION.SDK_INT)
+            if (wifiLock != null && activeWifiLockMode != desiredMode) {
+                runCatching {
+                    if (wifiLock?.isHeld == true) {
+                        wifiLock?.release()
+                    }
+                }
+                wifiLock = null
+                activeWifiLockMode = null
+            }
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                wifiLock = wm?.createWifiLock(wifiLockModeForApi(Build.VERSION.SDK_INT), "WaveBridgeTV::WifiLock")?.apply {
+                wifiLock = wm?.createWifiLock(desiredMode, "WaveBridgeTV::WifiLock")?.apply {
                     setReferenceCounted(false)
+                }
+                if (wifiLock != null) {
+                    activeWifiLockMode = desiredMode
                 }
             }
             if (wifiLock?.isHeld == false) {
@@ -540,12 +706,13 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
 
     private fun releasePartialWakeLock() {
         isSessionActiveForLock = false
+        isSessionLanForLock = false
         runCatching {
             if (partialWakeLock?.isHeld == true) {
                 partialWakeLock?.release()
             }
         }
-        syncWifiLockForProfile(active = false, profile = LatencyProfile.MUSIC)
+        syncWifiLockForProfile(active = false, profile = LatencyProfile.MUSIC, isLan = false)
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -582,6 +749,10 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
         private const val KEY_VOLUME_MODE = "tv_volume_mode"
         private const val KEY_VOLUME_PERCENT = "tv_volume_percent"
         private const val KEY_VOLUME_MUTED = "tv_volume_muted"
+        private const val KEY_LYRICS_FONT_SIZE = "lyrics_font_size"
+        private const val KEY_MONO_ENABLED = "mono_enabled"
+        private const val KEY_STEREO_BALANCE = "stereo_balance"
+        private const val KEY_AUTO_LEVELER_ENABLED = "auto_leveler"
         private const val HISTORY_DIR_NAME = "history"
 
         @Suppress("DEPRECATION")
@@ -590,6 +761,13 @@ class ReceiverForegroundService : Service(), ReceiverServerCallbacks {
                 WifiManager.WIFI_MODE_FULL_LOW_LATENCY
             } else {
                 WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+
+        @Suppress("DEPRECATION")
+        fun wifiLockModeForProfile(profile: LatencyProfile, sdkInt: Int): Int =
+            when (profile) {
+                LatencyProfile.MUSIC -> WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                LatencyProfile.VIDEO -> wifiLockModeForApi(sdkInt)
             }
     }
 }

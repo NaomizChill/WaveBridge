@@ -163,6 +163,7 @@ class PcmOutputEngine(
     private val dspScratch20ms = ShortArray((sampleRateHz / 50) * channels)
     private val rawDecodeScratch10ms = ShortArray((sampleRateHz / 100) * channels)
     private val rawDecodeScratch20ms = ShortArray((sampleRateHz / 50) * channels)
+    private val opusDecodeSlice = OpusDecoderEngine.DecodedPcmSlice(initialCapacity = (sampleRateHz / 50) * channels * 2)
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
@@ -197,9 +198,14 @@ class PcmOutputEngine(
         opusDecoder.release()
     }
 
-    fun configureProfile(profile: LatencyProfile, isLanTransport: Boolean, dspConfig: DspConfig) {
+    fun configureProfile(
+        profile: LatencyProfile,
+        isLanTransport: Boolean,
+        dspConfig: DspConfig,
+        videoSyncOffsetMs: Int = 0
+    ) {
         dsp.updateConfig(dspConfig)
-        jitterBuffer.configure(profile, isLanTransport)
+        jitterBuffer.configure(profile, isLanTransport, videoSyncOffsetMs)
         if (profile != currentLatencyProfile && running.get()) {
             pendingRebuildProfile = profile
         } else {
@@ -220,18 +226,22 @@ class PcmOutputEngine(
 
         val isRawPcm = (flags and (AudioFrameFlags.RAW_PCM_10MS or AudioFrameFlags.RAW_PCM_20MS)) != 0
         val flushDecoder = (flags and AudioFrameFlags.DISCONTINUITY) != 0
-        val decoded: ShortArray = if (isRawPcm) {
-            bytesToShortArrayLe(payload)
+        val decoded: ShortArray
+        val decodedCount: Int
+        if (isRawPcm) {
+            decoded = bytesToShortArrayLe(payload)
+            decodedCount = payload.size / 2
         } else {
-            opusDecoder.decode(payload, ptsUs, flushFirst = flushDecoder)
+            decodedCount = opusDecoder.decodeInto(payload, ptsUs, flushFirst = flushDecoder, out = opusDecodeSlice)
+            decoded = opusDecodeSlice.samples
         }
 
-        if (decoded.isNotEmpty()) {
-            if (hasAudibleSignal(decoded)) {
+        if (decodedCount > 0) {
+            if (hasAudibleSignal(decoded, decodedCount)) {
                 hasReceivedAudioEver = true
                 lastAudibleAudioElapsedMs = clockElapsedMs()
             }
-            jitterBuffer.pushDecodedFrame(seq, decoded, durationMs, flags)
+            jitterBuffer.pushDecodedFrame(seq, decoded, durationMs, flags, sampleCount = decodedCount)
         }
     }
 
@@ -364,9 +374,9 @@ class PcmOutputEngine(
         }
     }
 
-    private fun hasAudibleSignal(pcm: ShortArray): Boolean {
-        for (s in pcm) {
-            if (abs(s.toInt()) > 8) return true
+    private fun hasAudibleSignal(pcm: ShortArray, count: Int = pcm.size): Boolean {
+        for (i in 0 until count) {
+            if (abs(pcm[i].toInt()) > 8) return true
         }
         return false
     }

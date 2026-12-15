@@ -2,8 +2,6 @@ package com.ilya.tvstream.shared.protocol
 
 import java.io.EOFException
 import java.io.InputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 data class RawFrame(
     val type: MsgType,
@@ -104,15 +102,73 @@ object FrameCodec {
      * Returns null only when [input] reaches clean EOF before reading any byte of the next frame.
      * Resyncs byte-by-byte across corrupt prefixes until `'WB' 0x01 <validType>`.
      */
-    fun readFrame(input: InputStream): RawFrame? {
-        val window = ByteArray(4)
+    class ReadScratch {
+        internal val window = ByteArray(4)
+        internal val lenBytes = ByteArray(4)
+        internal var payloadScratch = ByteArray(DEFAULT_SCRATCH_PAYLOAD_BYTES)
+        @PublishedApi
+        internal var lastMsgType: MsgType = MsgType.AUDIO_FRAME
+    }
+
+    private const val DEFAULT_SCRATCH_PAYLOAD_BYTES: Int = 4096
+    private const val MAX_REUSABLE_SCRATCH_BYTES: Int = 16_384
+    @PublishedApi
+    internal val EMPTY_BYTES = ByteArray(0)
+    @PublishedApi
+    internal val threadLocalReadScratch: ThreadLocal<ReadScratch> = ThreadLocal.withInitial { ReadScratch() }
+
+    /**
+     * Reads one framed packet from [input]. Scans forward to resync on ['W','B',1,<type>] if corrupted.
+     * Reuses a thread-local header scratch buffer to avoid per-packet small allocations.
+     * Returns null on clean EOF before the start of a frame.
+     */
+    fun readFrame(input: InputStream): RawFrame? = readFrame(input, threadLocalReadScratch.get()!!)
+
+    fun readFrame(input: InputStream, scratch: ReadScratch): RawFrame? {
+        val length = readNextHeader(input, scratch)
+        if (length < 0) return null
+        val payload = if (length == 0) EMPTY_BYTES else readExact(input, length)
+        return RawFrame(scratch.lastMsgType, payload)
+    }
+
+    /**
+     * Reads the next frame into [scratch]'s reusable payload buffer (for payloads <= 16 KB) and invokes [onFrame]
+     * inline without allocating a [RawFrame] or intermediate header/payload [ByteArray] on the hot audio path.
+     * Note: `payloadBuffer` is valid only for the duration of [onFrame].
+     * Returns `false` on clean EOF before the next frame header.
+     */
+    inline fun readNextFrame(
+        input: InputStream,
+        onFrame: (type: MsgType, payloadBuffer: ByteArray, length: Int) -> Unit
+    ): Boolean = readNextFrame(input, threadLocalReadScratch.get()!!, onFrame)
+
+    inline fun readNextFrame(
+        input: InputStream,
+        scratch: ReadScratch,
+        onFrame: (type: MsgType, payloadBuffer: ByteArray, length: Int) -> Unit
+    ): Boolean {
+        val length = readNextHeader(input, scratch)
+        if (length < 0) return false
+        val buffer = if (length == 0) {
+            EMPTY_BYTES
+        } else {
+            acquireAndReadPayload(input, scratch, length)
+        }
+        onFrame(scratch.lastMsgType, buffer, length)
+        return true
+    }
+
+    @PublishedApi
+    internal fun readNextHeader(input: InputStream, scratch: ReadScratch): Int {
+        val window = scratch.window
+        val lenBytes = scratch.lenBytes
         var filled = 0
 
         while (true) {
             while (filled < 4) {
                 val b = input.read()
                 if (b == -1) {
-                    if (filled == 0) return null
+                    if (filled == 0) return -1
                     throw EOFException("Unexpected EOF while searching frame header")
                 }
                 window[filled++] = b.toByte()
@@ -125,13 +181,16 @@ object FrameCodec {
             }
 
             if (msgType != null) {
-                val lenBytes = readExact(input, 4)
-                val length = ByteBuffer.wrap(lenBytes).order(ByteOrder.BIG_ENDIAN).int
+                readExactInto(input, lenBytes, 4)
+                val length = ((lenBytes[0].toInt() and 0xFF) shl 24) or
+                    ((lenBytes[1].toInt() and 0xFF) shl 16) or
+                    ((lenBytes[2].toInt() and 0xFF) shl 8) or
+                    (lenBytes[3].toInt() and 0xFF)
                 if (length < 0 || length > MAX_PAYLOAD_BYTES) {
                     throw ProtocolException("Invalid frame payload length: $length")
                 }
-                val payload = readExact(input, length)
-                return RawFrame(msgType, payload)
+                scratch.lastMsgType = msgType
+                return length
             }
 
             // Slide window left by 1 byte to resync over corrupt data
@@ -142,8 +201,21 @@ object FrameCodec {
         }
     }
 
-    private fun readExact(input: InputStream, count: Int): ByteArray {
-        val out = ByteArray(count)
+    @PublishedApi
+    internal fun acquireAndReadPayload(input: InputStream, scratch: ReadScratch, length: Int): ByteArray {
+        val target = if (length <= MAX_REUSABLE_SCRATCH_BYTES) {
+            if (scratch.payloadScratch.size < length) {
+                scratch.payloadScratch = ByteArray(length)
+            }
+            scratch.payloadScratch
+        } else {
+            ByteArray(length)
+        }
+        readExactInto(input, target, length)
+        return target
+    }
+
+    private fun readExactInto(input: InputStream, out: ByteArray, count: Int) {
         var offset = 0
         while (offset < count) {
             val read = input.read(out, offset, count - offset)
@@ -152,6 +224,11 @@ object FrameCodec {
             }
             offset += read
         }
+    }
+
+    private fun readExact(input: InputStream, count: Int): ByteArray {
+        val out = ByteArray(count)
+        readExactInto(input, out, count)
         return out
     }
 }

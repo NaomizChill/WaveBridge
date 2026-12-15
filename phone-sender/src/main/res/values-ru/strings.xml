@@ -63,7 +63,8 @@
     <string name="phone_section_transport">Транспорт и задержка</string>
     <string name="phone_transport_auto">Авто (LAN → BT)</string>
     <string name="phone_transport_bt">Только Bluetooth</string>
-    <string name="phone_transport_lan">LAN TCP</string>
+    <string name="phone_transport_lan">Wi-Fi / LAN</string>
+    <string name="phone_transport_wifi_lan">Wi-Fi / LAN</string>
     <string name="phone_profile_music">Музыка (Стабильный)</string>
     <string name="phone_profile_video">Видео (Мин. задержка)</string>
     <string name="phone_label_opus_bitrate">Битрейт Opus: %1$d kbps</string>
@@ -125,8 +126,8 @@
     <string name="phone_status_shizuku_switched">Shizuku не ответил, включён MediaProjection. Нажми «Включить звук на ТВ».</string>
     <string name="phone_status_shizuku_loopback_failed">Shizuku loopback недоступен, включён MediaProjection. Нажми «Включить звук на ТВ».</string>
     <string name="phone_status_switched_mp">Режим переключён на MediaProjection. Нажми «Включить звук на ТВ».</string>
-    <string name="phone_status_invalid_lan_ip">Укажи корректный IPv4 приставки для режима LAN</string>
-    <string name="phone_err_invalid_lan_ip">Неверный или пустой LAN IP для «Только LAN»</string>
+    <string name="phone_status_invalid_lan_ip">Укажи корректный IPv4 приставки для режима Wi-Fi / LAN</string>
+    <string name="phone_err_invalid_lan_ip">Неверный или пустой IP-адрес для «Wi-Fi / LAN»</string>
     <string name="phone_status_standby_waiting">Ожидание ТВ (сейчас занят: %1$s)</string>
     <string name="phone_status_another_device">другое устройство</string>
     <string name="phone_status_disconnected">Отключено</string>
@@ -203,6 +204,131 @@
     <string name="phone_volume_a11y_status_off">Спец. возможности: Выкл (нужны для перехвата поверх других плееров)</string>
     <string name="phone_volume_a11y_settings">Настроить</string>
     <string name="phone_support_title">Поддержать проект</string>
-    <string name="phone_support_subtitle">Поддержать разработку на Boosty</string>
-    <string name="phone_support_no_browser">Нет браузера для открытия страницы Boosty</string>
+    <string name="phone_support_subtitle">Boosty и крипто-кошельки</string>
+    <string name="phone_support_no_browser">Нет браузера для открытия ссылки</string>
+    <string name="phone_status_pairing_reset">LAN-сопряжение с ТВ сброшено</string>
+    <string name="phone_reset_pairing_title">Сбросить сопряжение с ТВ</string>
+    <string name="phone_reset_pairing_confirm_title">Сбросить LAN-сопряжение?</string>
+    <string name="phone_reset_pairing_confirm_body">WaveBridge удалит сохранённые ключи доверия и при следующем подключении по Wi-Fi снова спросит подтверждение на ТВ.</string>
+    <string name="phone_action_cancel">Отмена</string>
+    <string name="phone_action_reset">Сбросить</string>
+
+    <string name="phone_eq_custom">Свой</string>
+    <string name="phone_eq_custom_reset">Сброс (0 dB)</string>
+    <string name="phone_eq_custom_band_freq">%1$s Гц</string>
+    <string name="phone_eq_custom_band_db">%1$s dB</string>
+    <string name="phone_eq_custom_active_summary">Активен 5-полосный эквалайзер</string>
+
+    <string name="phone_video_sync_label">Сдвиг A/V «Видео»: %1$s мс</string>
+    <string name="phone_video_sync_target_hint">Целевой буфер: %1$d мс</string>
+    <string name="phone_video_sync_reset">0 мс</string>
+
+    <string name="phone_section_tv_controls">Экран и таймер сна ТВ</string>
+    <string name="phone_tv_oled_enable">OLED-часы</string>
+    <string name="phone_tv_oled_wake">Показать плеер</string>
+    <string name="phone_tv_sleep_off">Выкл</string>
+    <string name="phone_tv_sleep_15">15 мин</string>
+    <string name="phone_tv_sleep_30">30 мин</string>
+    <string name="phone_tv_sleep_60">60 мин</string>
+    <string name="phone_tv_sleep_remaining">Сон ТВ: %1$s</string>
+
+    <string name="phone_lyrics_pick_other">Выбрать другой текст</string>
+    <string name="phone_lyrics_picker_title">Выбрать текст на LRCLIB</string>
+    <string name="phone_lyrics_picker_query_hint">Трек или исполнитель</string>
+    <string name="phone_lyrics_picker_search">Найти</string>
+    <string name="phone_lyrics_picker_searching">Поиск в LRCLIB…</string>
+    <string name="phone_lyrics_picker_empty">Варианты не найдены</string>
+    <string name="phone_lyrics_tag_synced">[LRC]</string>
+    <string name="phone_lyrics_tag_plain">[Текст]</string>
+
+    <string name="phone_ota_banner_title">Доступно обновление %1$s</string>
+    <string name="phone_ota_banner_action">Обновить</string>
+    <string name="phone_ota_row_title">Обновления (v%1$s)</string>
+    <string name="phone_ota_check_now">Проверить обновления</string>
+    <string name="phone_ota_checking">Проверка…</string>
+    <string name="phone_ota_auto_check">Тихая проверка раз в сутки</string>
+    <string name="phone_ota_include_beta">Получать бета-обновления (pre-release)</string>
+    <string name="phone_ota_up_to_date">Установлена актуальная версия (%1$s)</string>
+    <string name="phone_ota_download_install">Скачать и установить</string>
+    <string name="phone_ota_downloading">Загрузка: %1$d%%</string>
+    <string name="phone_ota_installing">Установка обновления…</string>
+    <string name="phone_ota_shizuku_ready">Доступна тихая установка через Shizuku</string>
+    <string name="phone_ota_unknown_sources_title">Разрешить установку</string>
+    <string name="phone_ota_unknown_sources_body">Разрешите WaveBridge установку APK из неизвестных источников в настройках Android и вернитесь для завершения.</string>
+    <string name="phone_ota_open_settings">Открыть настройки</string>
+    <string name="phone_ota_open_github">Открыть GitHub Releases</string>
+    <string name="phone_ota_release_notes_empty">Исправления и улучшения звука.</string>
+
+    <string name="phone_support_dialog_title">Поддержать проект</string>
+    <string name="phone_support_dialog_note">Все функции WaveBridge бесплатны. Поддержка добровольна и не даёт платных привилегий.</string>
+    <string name="phone_support_boosty_btn">Boosty (карты РФ и зарубежные)</string>
+    <string name="phone_support_crypto_ton">USDT (TON)</string>
+    <string name="phone_support_crypto_trc20">USDT (TRC-20)</string>
+    <string name="phone_support_crypto_evm">USDT / USDC / ETH (Ethereum, Arbitrum, Base, Polygon, BNB)</string>
+    <string name="phone_support_copy_cd">Скопировать адрес</string>
+    <string name="phone_support_copied">Адрес скопирован</string>
+
+    <string name="phone_shizuku_grant_all">Выдать все права через Shizuku</string>
+    <string name="phone_shizuku_granting">Выдача прав через Shizuku…</string>
+    <string name="phone_shizuku_grant_prompt_title">Выдать права через Shizuku?</string>
+    <string name="phone_shizuku_grant_prompt_body">Доступ к Shizuku получен. WaveBridge может сам выдать права на звук, Bluetooth, уведомления, доступ к уведомлениям, снять «Ограниченные настройки» Android 13+, отключить экономию батареи и попробовать включить службу громкости.</string>
+    <string name="phone_shizuku_grant_prompt_apply">Выдать сейчас</string>
+    <string name="phone_shizuku_grant_prompt_later">Позже</string>
+    <string name="phone_shizuku_result_all_ok">Все права успешно выданы автоматически</string>
+    <string name="phone_shizuku_result_partial">Выдано автоматически; часть пунктов требует ручного тумблера</string>
+    <string name="phone_shizuku_result_item_runtime">Базовые права (Микрофон, BT, Уведомления)</string>
+    <string name="phone_shizuku_result_item_restricted">Снятие «Ограниченных настроек» Android 13+</string>
+    <string name="phone_shizuku_result_item_listener">Доступ к уведомлениям (обложки и трек)</string>
+    <string name="phone_shizuku_result_item_battery">Исключение из оптимизации батареи</string>
+    <string name="phone_shizuku_result_item_a11y">Служба громкости в спецвозможностях</string>
+    <string name="phone_shizuku_result_a11y_manual">Заблокировано прошивкой — включите службу громкости вручную</string>
+    <string name="phone_shizuku_result_error">Ошибка автовыдачи Shizuku: %1$s</string>
+    <string name="phone_app_filter_title">Фильтр звука по приложениям</string>
+    <string name="phone_app_filter_mode_all">Весь медиа-звук</string>
+    <string name="phone_app_filter_mode_include">Только выбранные</string>
+    <string name="phone_app_filter_mode_exclude">Исключить</string>
+    <string name="phone_app_filter_summary_all">Захват всего медиа-звука с телефона</string>
+    <string name="phone_app_filter_summary_include_names">Только: %1$s</string>
+    <string name="phone_app_filter_summary_exclude_names">Кроме: %1$s</string>
+    <string name="phone_app_filter_summary_none_selected">Выберите хотя бы одно приложение</string>
+    <string name="phone_app_filter_search_hint">Поиск приложения или пакета</string>
+    <string name="phone_app_filter_badge_playing">Играет</string>
+    <string name="phone_app_filter_badge_active">Плеер</string>
+    <string name="phone_app_filter_clear">Сбросить выбор</string>
+    <string name="phone_app_filter_no_apps">Подходящие приложения не найдены</string>
+    <string name="phone_app_filter_all_hint">На ТВ передаётся весь медиа-звук. Выберите «Только выбранные» или «Исключить», чтобы оставить голосовые, игры или уведомления на телефоне.</string>
+    <string name="phone_app_filter_empty_error">Выберите хотя бы одно установленное приложение для фильтра звука</string>
+
+    <string name="phone_switch_mono">Моно-сведение</string>
+    <string name="phone_switch_auto_leveler">Авто-выравнивание громкости</string>
+    <string name="phone_balance_label">Баланс L–R: %1$s</string>
+    <string name="phone_balance_center">Центр</string>
+    <string name="phone_balance_left_pct">Л %1$d%%</string>
+    <string name="phone_balance_right_pct">П %1$d%%</string>
+    <string name="phone_balance_reset">Центр</string>
+
+    <string name="phone_action_scan_qr">Сканер QR ТВ</string>
+    <string name="phone_qr_scanner_title">Сканировать QR-код ТВ</string>
+    <string name="phone_qr_camera_hint">Наведи камеру на QR-код с экрана приставки WaveBridge TV.</string>
+    <string name="phone_qr_camera_rationale">Доступ к камере нужен только локально на телефоне для считывания QR-кода приставки.</string>
+    <string name="phone_qr_camera_unavailable">Камера недоступна. Вставь ссылку или IP-адрес ТВ ниже.</string>
+    <string name="phone_qr_allow_camera">Разрешить камеру</string>
+    <string name="phone_qr_manual_label">Или вставь ссылку / IP:порт</string>
+    <string name="phone_qr_manual_placeholder">wavebridge://connect?host=192.168.1.9</string>
+    <string name="phone_qr_apply_button">Применить адрес ТВ</string>
+    <string name="phone_qr_invalid_error">Укажи корректную ссылку wavebridge://connect или IPv4[:порт]</string>
+    <string name="phone_qr_not_wavebridge">Этот QR-код не является ссылкой WaveBridge TV</string>
+    <string name="phone_qr_connected_banner">ТВ выбран по QR: %1$s</string>
+    <string name="phone_qr_deeplink_invalid">Некорректная ссылка подключения WaveBridge</string>
+
+    <string name="phone_action_pin_shortcut">Ярлык на экран</string>
+    <string name="phone_pinned_shortcut_short">Звук → %1$s</string>
+    <string name="phone_pinned_shortcut_long">Звук → %1$s</string>
+    <string name="phone_shortcut_pinned_toast">Создан запрос ярлыка для %1$s</string>
+    <string name="phone_shortcut_unsupported_toast">Лаунчер не поддерживает закрепление ярлыков</string>
+    <string name="phone_widget_label">WaveBridge 1×1</string>
+    <string name="phone_widget_desc">Включить или выключить передачу звука на последний ТВ</string>
+    <string name="phone_widget_status_live">В эфире</string>
+    <string name="phone_widget_status_ready">Звук ТВ</string>
+    <string name="phone_widget_tap_toggle">Нажми, чтобы переключить звук WaveBridge на ТВ</string>
 </resources>

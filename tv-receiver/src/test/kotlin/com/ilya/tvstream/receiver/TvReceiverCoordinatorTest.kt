@@ -5,6 +5,7 @@ import com.ilya.tvstream.receiver.audio.SystemVolumeState
 import com.ilya.tvstream.receiver.service.ReceiverFgsTypeResolver
 import com.ilya.tvstream.receiver.service.TvCoordinatorEffects
 import com.ilya.tvstream.receiver.service.TvReceiverCoordinator
+import com.ilya.tvstream.receiver.service.TvReceiverUiState
 import com.ilya.tvstream.shared.audio.DspConfig
 import com.ilya.tvstream.shared.audio.JitterBufferStats
 import com.ilya.tvstream.shared.protocol.AudioCodecMode
@@ -21,6 +22,7 @@ import com.ilya.tvstream.shared.protocol.ProfileOrigin
 import com.ilya.tvstream.shared.protocol.ProfileUpdatePayload
 import com.ilya.tvstream.shared.protocol.RemoteAction
 import com.ilya.tvstream.shared.protocol.RemoteCommandPayload
+import com.ilya.tvstream.shared.protocol.SourcePlatform
 import com.ilya.tvstream.shared.protocol.TvVolumeMode
 import com.ilya.tvstream.shared.protocol.VolumeControlPayload
 import java.util.concurrent.CountDownLatch
@@ -49,6 +51,7 @@ class TvReceiverCoordinatorTest {
         val takeoverResponses = mutableListOf<Boolean>()
         val mediaStateUpdates = mutableListOf<Triple<Boolean, NowPlayingPayload?, ByteArray?>>()
         val mediaStateDeferredFlags = mutableListOf<Boolean>()
+        val mediaSourcePlatforms = mutableListOf<String>()
         var notificationUpdates = 0
         var disconnectSessionCount = 0
         val streamGains = mutableListOf<Float>()
@@ -105,8 +108,25 @@ class TvReceiverCoordinatorTest {
             artworkBytes: ByteArray?,
             deferPendingArtwork: Boolean
         ) {
+            onSessionMediaStateChanged(
+                connected = connected,
+                nowPlaying = nowPlaying,
+                artworkBytes = artworkBytes,
+                deferPendingArtwork = deferPendingArtwork,
+                sourcePlatform = SourcePlatform.ANDROID
+            )
+        }
+
+        override fun onSessionMediaStateChanged(
+            connected: Boolean,
+            nowPlaying: NowPlayingPayload?,
+            artworkBytes: ByteArray?,
+            deferPendingArtwork: Boolean,
+            sourcePlatform: String
+        ) {
             mediaStateUpdates += Triple(connected, nowPlaying, artworkBytes)
             mediaStateDeferredFlags += deferPendingArtwork
+            mediaSourcePlatforms += sourcePlatform
         }
 
         override fun onNotificationUpdateNeeded(state: com.ilya.tvstream.receiver.service.TvReceiverUiState) {
@@ -802,6 +822,29 @@ class TvReceiverCoordinatorTest {
         assertTrue(coordinator.uiState.value.systemVolumeFixed)
         assertEquals(1f, effects.streamGains.last(), 0.001f)
         assertTrue(effects.sentVolumeControls.last().systemVolumeFixed)
+
+        // Restore 20% STREAM_GAIN on TV; reconnect mode-only sync with phone default 100% must NEVER overwrite 20%
+        effects.wallNowMs += 100L
+        coordinator.setVolumeMode(TvVolumeMode.STREAM_GAIN)
+        effects.wallNowMs += 100L
+        coordinator.setVolumePercent(20)
+        assertEquals(20, coordinator.uiState.value.volumePercent)
+        val sentBeforeReconnect = effects.sentVolumeControls.size
+        effects.wallNowMs += 100L
+        coordinator.onVolumeControlReceived(
+            VolumeControlPayload(
+                revision = effects.wallNowMs,
+                origin = ProfileOrigin.SENDER,
+                mode = TvVolumeMode.STREAM_GAIN,
+                volumePercent = 100,
+                muted = true,
+                applyVolumeLevel = false
+            )
+        )
+        assertEquals(20, coordinator.uiState.value.volumePercent)
+        assertFalse(coordinator.uiState.value.volumeMuted)
+        assertTrue(effects.sentVolumeControls.size > sentBeforeReconnect)
+        assertEquals(20, effects.sentVolumeControls.last().volumePercent)
     }
 
     @Test
@@ -1267,5 +1310,289 @@ class TvReceiverCoordinatorTest {
             cachedArt = artA
         )
         assertEquals(2, effects.savedThumbnails.count { it.first == "hashA" })
+    }
+
+    @Test
+    fun syncsCustomEqVideoOffsetRemoteSleepAmbientAndLyricsFontSizeCleanly() {
+        val effects = FakeEffects()
+        var lastOffsetConfigured = 0
+        val syncingEffects = object : TvCoordinatorEffects by effects {
+            override fun configureAudio(
+                profile: LatencyProfile,
+                isLanTransport: Boolean,
+                dspConfig: DspConfig,
+                videoSyncOffsetMs: Int
+            ) {
+                lastOffsetConfigured = videoSyncOffsetMs
+                effects.configureAudio(profile, isLanTransport, dspConfig)
+            }
+        }
+        val coordinator = TvReceiverCoordinator(syncingEffects, { effects.elapsedNowMs }, { effects.wallNowMs })
+        coordinator.onSessionActiveChanged("Phone", true, LatencyProfile.VIDEO, 1536, "PCM 10ms")
+
+        effects.wallNowMs += 200L
+        coordinator.onProfileUpdateReceived(
+            ProfileUpdatePayload(
+                revision = effects.wallNowMs + 500L,
+                origin = ProfileOrigin.SENDER,
+                latencyProfile = LatencyProfile.VIDEO,
+                codec = AudioCodecMode.PCM_10MS,
+                bitrateKbps = 1536,
+                eqPreset = EqPreset.ORIGINAL,
+                nightModeDrcEnabled = false,
+                loudnessEnabled = true,
+                customEqEnabled = true,
+                customEqBandsDb = listOf(5f, 1.5f, 0f, 3f, 7.5f),
+                videoSyncOffsetMs = 95
+            )
+        )
+        assertTrue(coordinator.uiState.value.customEqEnabled)
+        assertEquals(listOf(5f, 1.5f, 0f, 3f, 7.5f), coordinator.uiState.value.customEqBandsDb)
+        assertEquals(95, coordinator.uiState.value.videoSyncOffsetMs)
+        assertEquals(95, lastOffsetConfigured)
+        assertTrue(effects.configuredAudio.last().third.customEqEnabled)
+
+        // Switching to a preset keeps saved custom bands and syncs back to sender
+        effects.wallNowMs += 200L
+        coordinator.selectEqPreset(EqPreset.CLEAR_SPEECH)
+        assertFalse(coordinator.uiState.value.customEqEnabled)
+        assertEquals(listOf(5f, 1.5f, 0f, 3f, 7.5f), coordinator.uiState.value.customEqBandsDb)
+        assertFalse(effects.sentProfiles.last().customEqEnabled)
+
+        effects.wallNowMs += 200L
+        coordinator.selectCustomEq()
+        assertTrue(coordinator.uiState.value.customEqEnabled)
+        assertTrue(effects.sentProfiles.last().customEqEnabled)
+        assertEquals(listOf(5f, 1.5f, 0f, 3f, 7.5f), effects.sentProfiles.last().customEqBandsDb)
+
+        // Remote heartbeat commands from phone handle OLED & sleep with monotonic deduplication
+        coordinator.onRemoteHeartbeatCommands(
+            HeartbeatPayload(
+                clientTimeMs = effects.wallNowMs,
+                tvAmbientCommandSeq = 1L,
+                tvAmbientCommandActive = true,
+                tvSleepCommandSeq = 1L,
+                tvSleepCommandMinutes = 30
+            )
+        )
+        assertTrue(coordinator.uiState.value.isAmbientClock)
+        assertEquals(30, coordinator.uiState.value.sleepTimerMinutes)
+        assertEquals(1800, coordinator.uiState.value.sleepRemainingSec)
+
+        // Duplicate seq=1 after user locally disabled ambient must NOT re-trigger
+        coordinator.notifyUserInput()
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+        coordinator.onRemoteHeartbeatCommands(
+            HeartbeatPayload(
+                clientTimeMs = effects.wallNowMs,
+                tvAmbientCommandSeq = 1L,
+                tvAmbientCommandActive = true
+            )
+        )
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+
+        // Lyrics font size cycles / sets cleanly
+        coordinator.setLyricsFontSize(com.ilya.tvstream.receiver.service.LyricsFontSize.LARGE)
+        assertEquals(com.ilya.tvstream.receiver.service.LyricsFontSize.LARGE, coordinator.uiState.value.lyricsFontSize)
+
+        // Mono, L-R Balance & Auto-Leveler apply to DSP, sync bidirectionally and persist cleanly
+        effects.wallNowMs += 200L
+        coordinator.setMonoEnabled(true)
+        coordinator.stepBalance(-0.5f)
+        coordinator.setAutoLevelerEnabled(true)
+
+        assertTrue(coordinator.uiState.value.monoEnabled)
+        assertEquals(-0.5f, coordinator.uiState.value.balance, 0.001f)
+        assertTrue(coordinator.uiState.value.autoLevelerEnabled)
+        assertTrue(effects.configuredAudio.last().third.monoEnabled)
+        assertEquals(-0.5f, effects.configuredAudio.last().third.balance, 0.001f)
+        assertTrue(effects.configuredAudio.last().third.autoLevelerEnabled)
+        assertTrue(effects.sentProfiles.last().monoEnabled)
+        assertEquals(-0.5f, effects.sentProfiles.last().balance, 0.001f)
+        assertTrue(effects.sentProfiles.last().autoLevelerEnabled)
+
+        // Reset balance to center
+        coordinator.stepBalance(0f, resetToCenter = true)
+        assertEquals(0f, coordinator.uiState.value.balance, 0.001f)
+    }
+
+    @Test
+    fun connectAfterExtendedIdleGrantsFullTwoMinutesBeforeAutoAmbient() {
+        val effects = FakeEffects()
+        val coordinator = TvReceiverCoordinator(effects, { effects.elapsedNowMs }, { effects.wallNowMs })
+
+        // TV sits open on idle screen > 2 minutes before phone connects
+        effects.elapsedNowMs += 130_000L
+        coordinator.tickOneSecond()
+        assertFalse(coordinator.uiState.value.isConnected)
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+        assertTrue(coordinator.uiState.value.keepScreenOn)
+
+        // Phone connects and starts music -> immediate tick MUST NOT enter OLED clock
+        coordinator.onSessionActiveChanged("Reference Phone", isLan = true, LatencyProfile.MUSIC, 192, "Opus 20ms")
+        coordinator.onNowPlayingReceived(
+            NowPlayingPayload(title = "Song", artist = "Band", mediaKind = MediaKind.MUSIC, isPlaying = true),
+            cachedArt = null
+        )
+        effects.elapsedNowMs += 1_000L
+        coordinator.tickOneSecond()
+        assertFalse(
+            "Stream start after >2m idle must open player, not OLED clock immediately",
+            coordinator.uiState.value.isAmbientClock
+        )
+        assertTrue(coordinator.uiState.value.keepScreenOn)
+
+        // Gives a full 2 minutes (120s) from connect time
+        effects.elapsedNowMs += 118_000L // total 119s since connect
+        coordinator.tickOneSecond()
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+
+        effects.elapsedNowMs += 1_000L // total 120s since connect
+        coordinator.tickOneSecond()
+        assertTrue(coordinator.uiState.value.isAmbientClock)
+    }
+
+    @Test
+    fun connectClearsStaleAmbientAndWakeReleaseUnlessManuallyRequested() {
+        val effects = FakeEffects()
+        val coordinator = TvReceiverCoordinator(effects, { effects.elapsedNowMs }, { effects.wallNowMs })
+
+        // 1) Idle > 5 min releases keepScreenOn; connecting immediately restores keepScreenOn without OLED
+        effects.elapsedNowMs += 310_000L
+        coordinator.tickOneSecond()
+        assertFalse(coordinator.uiState.value.keepScreenOn)
+
+        coordinator.onSessionActiveChanged("Phone", isLan = true, LatencyProfile.MUSIC, 192, "Opus 20ms")
+        assertTrue(coordinator.uiState.value.keepScreenOn)
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+        effects.elapsedNowMs += 1_000L
+        coordinator.tickOneSecond()
+        assertTrue(coordinator.uiState.value.keepScreenOn)
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+
+        // 2) Auto-ambient active -> disconnect -> immediate reconnect before tickOneSecond() must NOT retain stale isAmbientClock
+        effects.elapsedNowMs += 120_000L
+        coordinator.tickOneSecond()
+        assertTrue(coordinator.uiState.value.isAmbientClock)
+        coordinator.onSessionActiveChanged(null, isLan = true, LatencyProfile.MUSIC, 0, "-")
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+
+        coordinator.onSessionActiveChanged("Phone", isLan = true, LatencyProfile.MUSIC, 192, "Opus 20ms")
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+        effects.elapsedNowMs += 1_000L
+        coordinator.tickOneSecond()
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+
+        // 3) Explicit manual ambient requested before connect IS preserved
+        coordinator.onSessionActiveChanged(null, isLan = false, LatencyProfile.MUSIC, 0, "-")
+        coordinator.enableAmbientClockNow()
+        assertTrue(coordinator.uiState.value.isAmbientClock)
+        coordinator.onSessionActiveChanged("Phone", isLan = true, LatencyProfile.MUSIC, 192, "Opus 20ms")
+        assertTrue(coordinator.uiState.value.isAmbientClock)
+    }
+
+    @Test
+    fun btToLanHandoverInsideActiveSessionPreservesAmbientTimerAndOledState() {
+        val effects = FakeEffects()
+        val coordinator = TvReceiverCoordinator(effects, { effects.elapsedNowMs }, { effects.wallNowMs })
+
+        // Connect over BT first
+        coordinator.onSessionActiveChanged("Phone", isLan = false, LatencyProfile.MUSIC, 192, "Opus 20ms")
+        coordinator.onNowPlayingReceived(
+            NowPlayingPayload(title = "Song", artist = "Band", mediaKind = MediaKind.MUSIC, isPlaying = true),
+            cachedArt = null
+        )
+
+        // 90s idle over BT -> handover to LAN TCP at 90s
+        effects.elapsedNowMs += 90_000L
+        coordinator.tickOneSecond()
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+
+        coordinator.onSessionActiveChanged("Phone", isLan = true, LatencyProfile.MUSIC, 192, "Opus 20ms")
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+
+        // 30s later (120s total since initial connect, only 30s since handover) -> auto-ambient engages on schedule
+        effects.elapsedNowMs += 30_000L
+        coordinator.tickOneSecond()
+        assertTrue(coordinator.uiState.value.isAmbientClock)
+
+        // Subsequent handover inside active session while already in OLED does NOT dismiss OLED clock
+        coordinator.onSessionActiveChanged("Phone", isLan = false, LatencyProfile.MUSIC, 192, "Opus 20ms")
+        assertTrue(coordinator.uiState.value.isAmbientClock)
+        effects.elapsedNowMs += 1_000L
+        coordinator.tickOneSecond()
+        assertTrue(coordinator.uiState.value.isAmbientClock)
+    }
+
+    @Test
+    fun connectWhilePausedAfterExtendedIdleGrantsFullTwoMinutesBeforeAutoAmbient() {
+        val effects = FakeEffects()
+        val coordinator = TvReceiverCoordinator(effects, { effects.elapsedNowMs }, { effects.wallNowMs })
+
+        effects.elapsedNowMs += 150_000L
+        coordinator.tickOneSecond()
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+
+        coordinator.onSessionActiveChanged("Phone", isLan = true, LatencyProfile.MUSIC, 192, "Opus 20ms")
+        coordinator.onNowPlayingReceived(
+            NowPlayingPayload(title = "Paused Song", artist = "Band", mediaKind = MediaKind.MUSIC, isPlaying = false),
+            cachedArt = null
+        )
+        effects.elapsedNowMs += 1_000L
+        coordinator.tickOneSecond()
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+        assertTrue(coordinator.uiState.value.keepScreenOn)
+
+        effects.elapsedNowMs += 118_000L // 119s since connect
+        coordinator.tickOneSecond()
+        assertFalse(coordinator.uiState.value.isAmbientClock)
+
+        effects.elapsedNowMs += 1_000L // 120s since connect
+        coordinator.tickOneSecond()
+        assertTrue(coordinator.uiState.value.isAmbientClock)
+    }
+
+    @Test
+    fun tracksConnectedSourcePlatformAcrossSessionAndResetsOnDisconnect() {
+        val effects = FakeEffects()
+        val coordinator = TvReceiverCoordinator(effects, { effects.elapsedNowMs }, { effects.wallNowMs })
+
+        assertEquals(SourcePlatform.ANDROID, coordinator.uiState.value.connectedSourcePlatform)
+
+        coordinator.onSessionActiveChanged(
+            activeDeviceName = "Gaming PC",
+            isLan = true,
+            latencyProfile = LatencyProfile.MUSIC,
+            bitrateKbps = 256,
+            codecLabel = "Opus 20ms",
+            sourcePlatform = SourcePlatform.WINDOWS
+        )
+        assertEquals(SourcePlatform.WINDOWS, coordinator.uiState.value.connectedSourcePlatform)
+        assertEquals(SourcePlatform.WINDOWS, effects.mediaSourcePlatforms.lastOrNull())
+
+        coordinator.onNowPlayingReceived(
+            NowPlayingPayload(title = "Track", artist = "Artist", isPlaying = true),
+            cachedArt = null
+        )
+        assertEquals(SourcePlatform.WINDOWS, effects.mediaSourcePlatforms.lastOrNull())
+
+        coordinator.onSessionActiveChanged(
+            activeDeviceName = null,
+            isLan = false,
+            latencyProfile = LatencyProfile.MUSIC,
+            bitrateKbps = 0,
+            codecLabel = "-",
+            sourcePlatform = SourcePlatform.ANDROID
+        )
+        assertEquals(SourcePlatform.ANDROID, coordinator.uiState.value.connectedSourcePlatform)
+
+        val winState = TvReceiverUiState(isConnected = true, connectedDeviceName = "Host", connectedSourcePlatform = SourcePlatform.WINDOWS)
+        val deckState = TvReceiverUiState(isConnected = true, connectedDeviceName = "Host", connectedSourcePlatform = SourcePlatform.STEAMOS)
+        assertFalse("UiState equals must distinguish connectedSourcePlatform", winState == deckState)
+
+        // Verify 3-arg default-parameter call through TvCoordinatorEffects has no overload resolution ambiguity
+        val ifaceEffects: TvCoordinatorEffects = effects
+        ifaceEffects.onSessionMediaStateChanged(true, null, null)
+        assertEquals(SourcePlatform.ANDROID, effects.mediaSourcePlatforms.lastOrNull())
     }
 }

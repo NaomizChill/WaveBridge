@@ -15,12 +15,15 @@ import com.ilya.tvstream.receiver.audio.OpusDecoderEngine
 import com.ilya.tvstream.receiver.audio.TvSystemVolumeController
 import com.ilya.tvstream.receiver.media.TvMediaSessionHost
 import com.ilya.tvstream.receiver.service.ReceiverForegroundService
+import com.ilya.tvstream.receiver.service.TvReceiverUiState
+import com.ilya.tvstream.receiver.ui.TvSourceDeviceUi
 import com.ilya.tvstream.shared.protocol.EqPreset
 import com.ilya.tvstream.shared.protocol.LatencyProfile
 import com.ilya.tvstream.shared.protocol.MediaKind
 import com.ilya.tvstream.shared.protocol.NowPlayingPayload
 import com.ilya.tvstream.shared.protocol.RemoteAction
 import com.ilya.tvstream.shared.protocol.RemoteCommandPayload
+import com.ilya.tvstream.shared.protocol.SourcePlatform
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -31,6 +34,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -207,6 +211,20 @@ class TvAndroidComponentsTest {
         assertTrue("Sample above 0.95f must exceed linear 0.95f while staying smoothly bounded < 32767", converted[2] > converted[1] && converted[2] < Short.MAX_VALUE)
         assertTrue("Negative over -1.30f must stay negative without overflow wrap", converted[3] < (-31_100).toShort() && converted[3] > (-32_768).toShort())
         assertTrue("OpusDecoderEngine float config flag must request ENCODING_PCM_FLOAT", OpusDecoderEngine.shouldPreferFloatPcmOutput())
+
+        // Zero-allocation decodeInto reuses DecodedPcmSlice across calls on both float and PCM16 decoders
+        val reusableSlice = OpusDecoderEngine.DecodedPcmSlice(initialCapacity = 2048)
+        val initialBacking = reusableSlice.samples
+        val reusedFloatEngine = OpusDecoderEngine(
+            codecFactory = { android.media.MediaCodec.createByCodecName("c2.android.opus.decoder.float") }
+        )
+        assertTrue(reusedFloatEngine.ensureStarted())
+        val floatCount = reusedFloatEngine.decodeInto(byteArrayOf(0x11, 0x22, 0x33), 20_000L, flushFirst = false, out = reusableSlice)
+        assertEquals(4, floatCount)
+        assertEquals(4, reusableSlice.length)
+        assertSame(initialBacking, reusableSlice.samples)
+        assertEquals(16_384, reusableSlice.samples[0].toInt())
+        reusedFloatEngine.release()
     }
 
     @Test
@@ -335,37 +353,71 @@ class TvAndroidComponentsTest {
             android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
             ReceiverForegroundService.wifiLockModeForApi(android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
         )
+        assertEquals(
+            android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+            ReceiverForegroundService.wifiLockModeForProfile(
+                LatencyProfile.MUSIC,
+                android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            )
+        )
+        assertEquals(
+            android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+            ReceiverForegroundService.wifiLockModeForProfile(
+                LatencyProfile.VIDEO,
+                android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            )
+        )
     }
 
+    @Suppress("DEPRECATION")
     @Test
-    fun receiverWifiLockOnlyHeldInVideoLatencyProfileAndReleasedInMusicAndDisconnect() {
+    fun receiverWifiLockHeldOnActiveLanForMusicAndVideoAndReleasedOnBtOrDisconnect() {
         val svcController = Robolectric.buildService(ReceiverForegroundService::class.java).create()
         val service = svcController.get()
         try {
             val wakeField = ReceiverForegroundService::class.java.getDeclaredField("partialWakeLock").apply { isAccessible = true }
             val wifiField = ReceiverForegroundService::class.java.getDeclaredField("wifiLock").apply { isAccessible = true }
+            val modeField = ReceiverForegroundService::class.java.getDeclaredField("activeWifiLockMode").apply { isAccessible = true }
 
             service.onSessionActiveChanged("Pixel 9 Pro", true, LatencyProfile.MUSIC, 1536, "PCM 20ms")
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             val wake1 = wakeField.get(service) as? android.os.PowerManager.WakeLock
             val wifi1 = wifiField.get(service) as? android.net.wifi.WifiManager.WifiLock
             assertTrue("Partial wake lock must be held while streaming", wake1?.isHeld == true)
-            assertFalse("Low-latency Wi-Fi lock must NOT be held in MUSIC profile", wifi1?.isHeld == true)
+            assertTrue("HIGH_PERF Wi-Fi lock must be held on active LAN in MUSIC profile", wifi1?.isHeld == true)
+            assertEquals(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, modeField.get(service))
 
             service.setLatencyProfile(LatencyProfile.VIDEO)
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             val wifi2 = wifiField.get(service) as? android.net.wifi.WifiManager.WifiLock
-            assertTrue("Wi-Fi lock must be acquired in VIDEO profile", wifi2?.isHeld == true)
+            assertTrue("Wi-Fi lock must remain held in VIDEO profile", wifi2?.isHeld == true)
+            assertEquals(
+                ReceiverForegroundService.wifiLockModeForApi(android.os.Build.VERSION.SDK_INT),
+                modeField.get(service)
+            )
 
             service.setLatencyProfile(LatencyProfile.MUSIC)
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertFalse("Wi-Fi lock must be released when switching back to MUSIC", wifi2?.isHeld == true)
+            val wifi3 = wifiField.get(service) as? android.net.wifi.WifiManager.WifiLock
+            assertTrue("HIGH_PERF Wi-Fi lock must remain held when returning to MUSIC over LAN", wifi3?.isHeld == true)
+            assertEquals(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, modeField.get(service))
             assertTrue("Partial wake lock must remain held in MUSIC", wake1?.isHeld == true)
 
-            service.setLatencyProfile(LatencyProfile.VIDEO)
+            // Bluetooth RFCOMM transport must release Wi-Fi lock while keeping partial wake lock
+            service.onSessionActiveChanged("Pixel 9 Pro", false, LatencyProfile.MUSIC, 256, "Opus 20ms")
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val wifiBt = wifiField.get(service) as? android.net.wifi.WifiManager.WifiLock
+            assertFalse("Wi-Fi lock must be released on BT RFCOMM transport", wifiBt?.isHeld == true)
+            assertTrue("Partial wake lock must stay held on BT", wake1?.isHeld == true)
+
+            service.onSessionActiveChanged("Pixel 9 Pro", true, LatencyProfile.VIDEO, 1536, "PCM 10ms")
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val wifiLanAgain = wifiField.get(service) as? android.net.wifi.WifiManager.WifiLock
+            assertTrue(wifiLanAgain?.isHeld == true)
+
             service.onSessionActiveChanged(null, false, LatencyProfile.VIDEO, 256, "Opus 20ms")
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertFalse(wifi2?.isHeld == true)
+            assertFalse(wifiLanAgain?.isHeld == true)
             assertFalse(wake1?.isHeld == true)
         } finally {
             svcController.destroy()
@@ -698,6 +750,357 @@ class TvAndroidComponentsTest {
         } finally {
             ioPool.shutdownNow()
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sourcePlatformUiResolvesAcrossAll13LocalesMediaSessionAndServiceNotification() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val locales = listOf(
+            java.util.Locale.ENGLISH,
+            java.util.Locale.forLanguageTag("ru"),
+            java.util.Locale.GERMAN,
+            java.util.Locale.forLanguageTag("es"),
+            java.util.Locale.FRENCH,
+            java.util.Locale.ITALIAN,
+            java.util.Locale.JAPANESE,
+            java.util.Locale.KOREAN,
+            java.util.Locale.forLanguageTag("pl"),
+            java.util.Locale.forLanguageTag("pt-PT"),
+            java.util.Locale.forLanguageTag("pt-BR"),
+            java.util.Locale.SIMPLIFIED_CHINESE,
+            java.util.Locale.TRADITIONAL_CHINESE
+        )
+        val platforms = listOf(
+            SourcePlatform.ANDROID,
+            SourcePlatform.WINDOWS,
+            SourcePlatform.STEAMOS,
+            SourcePlatform.LINUX,
+            SourcePlatform.MACOS,
+            "CHROMEOS"
+        )
+
+        val fallbackByLocale = mutableMapOf<String, List<String>>()
+        for (locale in locales) {
+            val cfg = android.content.res.Configuration(baseContext.resources.configuration).apply {
+                setLocale(locale)
+            }
+            val localized = baseContext.createConfigurationContext(cfg)
+            val resolvedStreamFallbacks = platforms.map { platform ->
+                val ui = TvSourceDeviceUi.resolve(platform)
+                val deviceName = localized.getString(ui.fallbackDeviceNameRes)
+                val streamTitle = localized.getString(ui.streamTitleFallbackRes)
+                val ambientTitle = localized.getString(ui.ambientTitleFallbackRes)
+                val mediaTitle = localized.getString(ui.mediaTitleFallbackRes)
+                val returnCd = localized.getString(ui.returnAudioCdRes)
+                val drawerReturn = localized.getString(ui.drawerReturnAudioRes)
+                val byeReason = localized.getString(ui.returnedToSourceReasonRes)
+                val lyricsHint = localized.getString(ui.lyricsEmptyHintRes)
+                listOf(deviceName, streamTitle, ambientTitle, mediaTitle, returnCd, drawerReturn, byeReason, lyricsHint)
+                    .forEach { value ->
+                        assertTrue("Blank string for locale=$locale platform=$platform", value.isNotBlank())
+                    }
+                assertTrue("MediaSession fallback must start with WaveBridge ($locale/$platform)", mediaTitle.contains("WaveBridge"))
+                streamTitle
+            }
+            fallbackByLocale[locale.toLanguageTag()] = resolvedStreamFallbacks
+            assertEquals(
+                "All 6 platform stream titles must be distinct in $locale",
+                6,
+                resolvedStreamFallbacks.distinct().size
+            )
+
+            // Verify idle/trust/QR generalized strings also resolve cleanly with expected placeholders
+            assertTrue(localized.getString(R.string.tv_idle_hint, "c2.android.opus.decoder").isNotBlank())
+            assertTrue(localized.getString(R.string.tv_idle_bt_subtitle).isNotBlank())
+            assertTrue(localized.getString(R.string.tv_qr_dialog_title).isNotBlank())
+            assertTrue(localized.getString(R.string.tv_qr_dialog_hint).isNotBlank())
+            assertTrue(localized.getString(R.string.tv_drawer_forget_phones).isNotBlank())
+            assertTrue(localized.getString(R.string.tv_drawer_forget_confirm_title).isNotBlank())
+            assertTrue(localized.getString(R.string.tv_drawer_forget_confirm_body).isNotBlank())
+        }
+        assertFalse(
+            "Russian and English platform fallbacks must differ",
+            fallbackByLocale["ru"] == fallbackByLocale["en"]
+        )
+
+        // Verify TvMediaSessionHost fallback metadata reacts cleanly to sourcePlatform transitions
+        val host = TvMediaSessionHost(
+            context = baseContext,
+            onRemoteCommand = {},
+            onAudioFocusLost = {}
+        )
+        try {
+            host.start()
+            val expectedMediaTitles = listOf(
+                SourcePlatform.WINDOWS to baseContext.getString(R.string.tv_media_title_fallback_windows),
+                SourcePlatform.STEAMOS to baseContext.getString(R.string.tv_media_title_fallback_steamos),
+                SourcePlatform.LINUX to baseContext.getString(R.string.tv_media_title_fallback_linux),
+                SourcePlatform.MACOS to baseContext.getString(R.string.tv_media_title_fallback_macos),
+                "CHROMEOS" to baseContext.getString(R.string.tv_media_title_fallback_device),
+                SourcePlatform.ANDROID to baseContext.getString(R.string.tv_media_title_fallback)
+            )
+            for ((platform, expectedTitle) in expectedMediaTitles) {
+                host.updateMetadata(
+                    nowPlaying = null,
+                    artworkBytes = null,
+                    active = true,
+                    deferPendingArtwork = false,
+                    sourcePlatform = platform
+                )
+                val publishedTitle = host.lastPublishedMetadataForTest
+                    ?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
+                assertEquals("Wrong MediaSession fallback title for $platform", expectedTitle, publishedTitle)
+            }
+        } finally {
+            host.release()
+        }
+
+        // Verify ReceiverForegroundService notification fallback device name honors sourcePlatform
+        val svcController = Robolectric.buildService(ReceiverForegroundService::class.java).create()
+        try {
+            val service = svcController.get()
+            val winNotif = service.buildNotification(
+                TvReceiverUiState(
+                    isConnected = true,
+                    connectedDeviceName = null,
+                    connectedSourcePlatform = SourcePlatform.WINDOWS
+                )
+            )
+            val winTitle = winNotif.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+            assertTrue(
+                "Notification fallback for WINDOWS without name must mention PC, got: $winTitle",
+                winTitle.contains(baseContext.getString(R.string.tv_windows_fallback_name))
+            )
+
+            val deckNotif = service.buildNotification(
+                TvReceiverUiState(
+                    isConnected = true,
+                    connectedDeviceName = null,
+                    connectedSourcePlatform = SourcePlatform.STEAMOS
+                )
+            )
+            val deckTitle = deckNotif.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+            assertTrue(
+                "Notification fallback for STEAMOS without name must mention Steam Deck, got: $deckTitle",
+                deckTitle.contains(baseContext.getString(R.string.tv_steamos_fallback_name))
+            )
+        } finally {
+            svcController.destroy()
+        }
+    }
+
+    @Test
+    fun tvMediaSessionHostUsesPlatformFallbackTitleWhenNowPlayingTitleIsBlank() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "TestArtBlankTitle") }
+        val dispatcher = ioExecutor.asCoroutineDispatcher()
+        val scope = CoroutineScope(dispatcher + SupervisorJob())
+        val enteredDecode = java.util.concurrent.CountDownLatch(1)
+        val releaseDecode = java.util.concurrent.CountDownLatch(1)
+        val artBmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val host = TvMediaSessionHost(
+            context = context,
+            onRemoteCommand = {},
+            onAudioFocusLost = {},
+            decodeScope = scope,
+            bitmapDecoder = {
+                enteredDecode.countDown()
+                releaseDecode.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                artBmp
+            }
+        )
+        try {
+            host.start()
+            host.updateMetadata(
+                nowPlaying = NowPlayingPayload(title = "   ", artist = "", appLabel = "Steam", isPlaying = true),
+                artworkBytes = null,
+                active = true,
+                deferPendingArtwork = false,
+                sourcePlatform = SourcePlatform.WINDOWS
+            )
+            assertEquals(
+                context.getString(R.string.tv_media_title_fallback_windows),
+                host.lastPublishedMetadataForTest?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
+            )
+
+            // Switching platform with blank title must still re-publish updated fallback title
+            host.updateMetadata(
+                nowPlaying = NowPlayingPayload(title = "", artist = "", appLabel = "Steam", isPlaying = true),
+                artworkBytes = null,
+                active = true,
+                deferPendingArtwork = false,
+                sourcePlatform = SourcePlatform.STEAMOS
+            )
+            assertEquals(
+                context.getString(R.string.tv_media_title_fallback_steamos),
+                host.lastPublishedMetadataForTest?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
+            )
+
+            // Async artwork decode + platform switch mid-decode uses latest sourcePlatform fallback title
+            val sameArt = byteArrayOf(7, 8, 9, 10)
+            host.updateMetadata(
+                nowPlaying = NowPlayingPayload(title = "", artist = "", artworkHash = "h1", isPlaying = true),
+                artworkBytes = sameArt,
+                active = true,
+                deferPendingArtwork = false,
+                sourcePlatform = SourcePlatform.WINDOWS
+            )
+            assertTrue(enteredDecode.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            host.updateMetadata(
+                nowPlaying = NowPlayingPayload(title = "", artist = "", artworkHash = "h1", isPlaying = true),
+                artworkBytes = sameArt,
+                active = true,
+                deferPendingArtwork = false,
+                sourcePlatform = SourcePlatform.LINUX
+            )
+            releaseDecode.countDown()
+            val deadline = System.currentTimeMillis() + 2_000L
+            while (host.metadataPublishCountForTest < 3 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10L)
+            }
+            assertEquals(
+                context.getString(R.string.tv_media_title_fallback_linux),
+                host.lastPublishedMetadataForTest?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
+            )
+            assertNotNull(host.lastPublishedMetadataForTest?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART))
+        } finally {
+            host.release()
+            ioExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun receiverForegroundServiceRoutesSourcePlatformWithBlankDeviceNameEndToEnd() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val svcController = Robolectric.buildService(ReceiverForegroundService::class.java).create()
+        val service = svcController.get()
+        try {
+            val mediaHostField = ReceiverForegroundService::class.java
+                .getDeclaredField("mediaSessionHost")
+                .apply { isAccessible = true }
+            val mediaHost = mediaHostField.get(service) as TvMediaSessionHost
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+
+            service.onSessionActiveChanged(
+                activeDeviceName = "   ",
+                isLan = true,
+                latencyProfile = LatencyProfile.MUSIC,
+                bitrateKbps = 256,
+                codecLabel = "Opus 20ms",
+                sourcePlatform = SourcePlatform.WINDOWS
+            )
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            assertEquals(SourcePlatform.WINDOWS, service.uiState.value.connectedSourcePlatform)
+            assertEquals(
+                context.getString(R.string.tv_media_title_fallback_windows),
+                mediaHost.lastPublishedMetadataForTest?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
+            )
+            val activeNotif = Shadows.shadowOf(nm).getNotification(1001)
+            val notifTitle = activeNotif?.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+            assertEquals(
+                context.getString(R.string.tv_notif_connected, context.getString(R.string.tv_windows_fallback_name)),
+                notifTitle
+            )
+        } finally {
+            svcController.destroy()
+        }
+    }
+
+    @Test
+    fun receiverForegroundServiceBuildNotificationHandlesBlankTitleAndArtistWithPlatformFallback() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val svcController = Robolectric.buildService(ReceiverForegroundService::class.java).create()
+        val service = svcController.get()
+        try {
+            fun contentTextOf(state: TvReceiverUiState): String =
+                service.buildNotification(state)
+                    .extras
+                    .getCharSequence(android.app.Notification.EXTRA_TEXT)
+                    ?.toString()
+                    .orEmpty()
+
+            // Non-blank title + non-blank artist -> "Title — Artist"
+            assertEquals(
+                "Midnight — Muse",
+                contentTextOf(
+                    TvReceiverUiState(
+                        isConnected = true,
+                        connectedSourcePlatform = SourcePlatform.WINDOWS,
+                        nowPlaying = NowPlayingPayload(title = "Midnight", artist = "Muse")
+                    )
+                )
+            )
+
+            // Non-blank title + blank artist -> omits trailing separator
+            assertEquals(
+                "Midnight",
+                contentTextOf(
+                    TvReceiverUiState(
+                        isConnected = true,
+                        connectedSourcePlatform = SourcePlatform.WINDOWS,
+                        nowPlaying = NowPlayingPayload(title = "Midnight", artist = "   ")
+                    )
+                )
+            )
+
+            // Blank title + non-blank artist -> uses platform stream fallback + artist
+            assertEquals(
+                "${context.getString(R.string.tv_stream_title_fallback_windows)} — Spotify",
+                contentTextOf(
+                    TvReceiverUiState(
+                        isConnected = true,
+                        connectedSourcePlatform = SourcePlatform.WINDOWS,
+                        nowPlaying = NowPlayingPayload(title = "   ", artist = "Spotify")
+                    )
+                )
+            )
+
+            // Blank title + blank artist across platforms -> platform stream fallback without separator
+            val blankPlatforms = listOf(
+                SourcePlatform.ANDROID to R.string.tv_stream_title_fallback,
+                SourcePlatform.WINDOWS to R.string.tv_stream_title_fallback_windows,
+                SourcePlatform.STEAMOS to R.string.tv_stream_title_fallback_steamos,
+                SourcePlatform.LINUX to R.string.tv_stream_title_fallback_linux,
+                SourcePlatform.MACOS to R.string.tv_stream_title_fallback_macos,
+                "CHROMEOS" to R.string.tv_stream_title_fallback_device
+            )
+            for ((platform, expectedRes) in blankPlatforms) {
+                assertEquals(
+                    "Wrong blank notification content text for $platform",
+                    context.getString(expectedRes),
+                    contentTextOf(
+                        TvReceiverUiState(
+                            isConnected = true,
+                            connectedSourcePlatform = platform,
+                            nowPlaying = NowPlayingPayload(title = "", artist = "  ")
+                        )
+                    )
+                )
+            }
+
+            // End-to-end via service callbacks posts platform fallback contentText when NowPlaying has blank fields
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            service.onSessionActiveChanged(
+                activeDeviceName = "Steam Deck",
+                isLan = true,
+                latencyProfile = LatencyProfile.MUSIC,
+                bitrateKbps = 256,
+                codecLabel = "Opus 20ms",
+                sourcePlatform = SourcePlatform.STEAMOS
+            )
+            service.onNowPlayingReceived(
+                NowPlayingPayload(title = "  ", artist = ""),
+                cachedArt = null
+            )
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            val posted = Shadows.shadowOf(nm).getNotification(1001)
+            val postedText = posted?.extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
+            assertEquals(context.getString(R.string.tv_stream_title_fallback_steamos), postedText)
+        } finally {
+            svcController.destroy()
         }
     }
 }

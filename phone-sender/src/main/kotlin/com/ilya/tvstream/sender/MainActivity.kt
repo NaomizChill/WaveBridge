@@ -16,34 +16,52 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.ilya.tvstream.sender.capture.AudioAppFilterMode
+import com.ilya.tvstream.sender.capture.SelectableAudioApp
+import com.ilya.tvstream.sender.lyrics.LrclibSearchCandidate
+import com.ilya.tvstream.sender.lyrics.LrclibSearchResult
+import com.ilya.tvstream.sender.ota.PhoneOtaManager
 import com.ilya.tvstream.sender.service.CaptureModePreference
+import com.ilya.tvstream.sender.service.PairedTvTarget
 import com.ilya.tvstream.sender.service.PhoneSenderUiState
 import com.ilya.tvstream.sender.service.SenderForegroundService
 import com.ilya.tvstream.sender.ui.DiagnosticsDialog
 import com.ilya.tvstream.sender.ui.PermissionsOnboardingDialog
+import com.ilya.tvstream.sender.ui.QrScannerDialog
 import com.ilya.tvstream.sender.ui.SenderHomeScreen
+import com.ilya.tvstream.sender.widget.PinShortcutOutcome
+import com.ilya.tvstream.sender.widget.TvShortcutHelper
+import com.ilya.tvstream.shared.protocol.LanQrConnectTarget
+import com.ilya.tvstream.shared.protocol.WaveBridgeConnectUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
@@ -67,6 +85,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val KEY_CAMERA_PERM_ASKED = "camera_permission_asked"
+
         fun shouldInterceptVolumeKey(isStreaming: Boolean, keyCode: Int): Boolean {
             if (!isStreaming) return false
             return keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
@@ -81,8 +101,39 @@ class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingRefreshRunnable: Runnable? = null
 
-    private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { _, _ ->
+    private val otaManager: PhoneOtaManager by lazy(LazyThreadSafetyMode.NONE) {
+        PhoneOtaManager(
+            context = applicationContext,
+            canUseShizukuInstall = {
+                runCatching {
+                    Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+                }.getOrDefault(false)
+            },
+            installViaShizuku = { pfd, sizeBytes ->
+                SenderForegroundService.installApkViaShizuku(pfd, sizeBytes)
+            },
+            scope = lifecycleScope
+        )
+    }
+
+    private var pendingShizukuAutoGrantOffer by mutableStateOf(false)
+    private var hasCameraPermission by mutableStateOf(false)
+    private var cameraPermissionAsked by mutableStateOf(false)
+    private var pendingQrTarget: LanQrConnectTarget? = null
+
+    private val cameraPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCameraPermission = granted
+        cameraPermissionAsked = true
+    }
+
+    private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
         boundService?.refreshSystemChecks()
+        otaManager.refreshInstallCapabilities()
+        if (grantResult == PackageManager.PERMISSION_GRANTED) {
+            pendingShizukuAutoGrantOffer = true
+        }
     }
 
     private val permLauncher = registerForActivityResult(
@@ -110,6 +161,10 @@ class MainActivity : ComponentActivity() {
             val b = service as? SenderForegroundService.LocalBinder ?: return
             boundService = b.service
             isBound = true
+            pendingQrTarget?.let { target ->
+                pendingQrTarget = null
+                b.service.applyQrConnectTarget(target)
+            }
             schedulePostFrameSystemChecks(b.service)
         }
 
@@ -153,9 +208,47 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        cameraPermissionAsked = savedInstanceState?.getBoolean(KEY_CAMERA_PERM_ASKED, false) == true
+        hasCameraPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (savedInstanceState == null) {
+            handleIncomingDeepLink(intent)
+        }
+
         runCatching { Shizuku.addRequestPermissionResultListener(shizukuPermListener) }
         bindService(Intent(this, SenderForegroundService::class.java), conn, Context.BIND_AUTO_CREATE)
+        otaManager.maybeAutoCheckOnLaunch()
         lifecycleScope.launch(Dispatchers.IO) { publishDynamicShortcut() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_CAMERA_PERM_ASKED, cameraPermissionAsked)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingDeepLink(intent)
+    }
+
+    private fun handleIncomingDeepLink(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val data = incoming.data ?: return
+        if (!data.scheme.equals(WaveBridgeConnectUri.SCHEME, ignoreCase = true)) return
+        val parsed = WaveBridgeConnectUri.parse(incoming.dataString)
+        if (parsed != null) {
+            val svc = boundService
+            if (svc != null) {
+                svc.applyQrConnectTarget(parsed)
+            } else {
+                pendingQrTarget = parsed
+            }
+            val label = parsed.tvName ?: parsed.formattedHostPort()
+            Toast.makeText(this, getString(R.string.phone_qr_connected_banner, label), Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, getString(R.string.phone_qr_deeplink_invalid), Toast.LENGTH_SHORT).show()
+        }
     }
 
     @Composable
@@ -166,8 +259,10 @@ class MainActivity : ComponentActivity() {
         } else {
             PhoneSenderUiState()
         }
-        var showPermissions by remember { mutableStateOf(false) }
-        var showDiagnostics by remember { mutableStateOf(false) }
+        val otaState by otaManager.uiState.collectAsStateWithLifecycle()
+        var showPermissions by rememberSaveable { mutableStateOf(false) }
+        var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+        var showQrScanner by rememberSaveable { mutableStateOf(false) }
 
         val onStartStreaming = remember(service) {
             { startStreamingFromVisibleActivity(service?.uiState?.value ?: PhoneSenderUiState()) }
@@ -275,6 +370,44 @@ class MainActivity : ComponentActivity() {
         val onReacquireShizukuAudio: () -> Unit = remember(service) {
             { service?.reacquireShizukuAudioStream() }
         }
+        val onSelectCustomEq: () -> Unit = remember(service) {
+            { service?.selectCustomEq() }
+        }
+        val onCustomEqBandChanged: (Int, Float) -> Unit = remember(service) {
+            { idx, gain -> service?.setCustomEqBandDb(idx, gain) }
+        }
+        val onResetCustomEq: () -> Unit = remember(service) {
+            { service?.resetCustomEqBands() }
+        }
+        val onVideoSyncOffsetChanged: (Int) -> Unit = remember(service) {
+            { offset -> service?.setVideoSyncOffsetMs(offset) }
+        }
+        val onMonoChanged: (Boolean) -> Unit = remember(service) {
+            { enabled -> service?.setMonoEnabled(enabled) }
+        }
+        val onBalanceChanged: (Float, Boolean) -> Unit = remember(service) {
+            { bal, immediate -> service?.setStereoBalance(bal, immediate) }
+        }
+        val onAutoLevelerChanged: (Boolean) -> Unit = remember(service) {
+            { enabled -> service?.setAutoLevelerEnabled(enabled) }
+        }
+        val onSetTvSleepTimer: (Int) -> Unit = remember(service) {
+            { mins -> service?.setTvSleepTimer(mins) }
+        }
+        val onToggleTvAmbientClock: () -> Unit = remember(service) {
+            { service?.toggleTvAmbientClock() }
+        }
+        val onResetTvPairing: () -> Unit = remember(service) {
+            { service?.resetTvLanPairing() }
+        }
+        val onSearchLyricsCandidates: (suspend (String?) -> LrclibSearchResult)? = remember(service) {
+            service?.let { svc ->
+                { queryOverride -> svc.searchLyricsCandidates(queryOverride) }
+            }
+        }
+        val onSelectLyricsCandidate: (String, LrclibSearchCandidate) -> Unit = remember(service) {
+            { trackKey, cand -> service?.selectLyricsCandidate(trackKey, cand) }
+        }
 
         SenderHomeScreen(
             state = state,
@@ -310,8 +443,87 @@ class MainActivity : ComponentActivity() {
             },
             onOpenPermissionsSheet = { showPermissions = true },
             onOpenDiagnosticsSheet = { showDiagnostics = true },
-            onSeekTo = onSeekTo
+            onSeekTo = onSeekTo,
+            onSelectCustomEq = onSelectCustomEq,
+            onCustomEqBandChanged = onCustomEqBandChanged,
+            onResetCustomEq = onResetCustomEq,
+            onVideoSyncOffsetChanged = onVideoSyncOffsetChanged,
+            onMonoChanged = onMonoChanged,
+            onBalanceChanged = onBalanceChanged,
+            onAutoLevelerChanged = onAutoLevelerChanged,
+            onSetTvSleepTimer = onSetTvSleepTimer,
+            onToggleTvAmbientClock = onToggleTvAmbientClock,
+            onResetTvPairing = onResetTvPairing,
+            onSearchLyricsCandidates = onSearchLyricsCandidates,
+            onSelectLyricsCandidate = onSelectLyricsCandidate,
+            otaState = otaState,
+            onCheckUpdates = { otaManager.launchCheckForUpdates(manual = true) },
+            onDownloadAndInstallUpdate = { otaManager.launchDownloadAndInstall() },
+            onCancelUpdateDownload = { otaManager.cancelDownload() },
+            onToggleOtaAutoCheck = { otaManager.setAutoCheckEnabled(it) },
+            onToggleOtaBeta = { otaManager.setIncludePreReleases(it) },
+            onOpenOtaUnknownSources = {
+                if (!otaManager.openUnknownSourcesSettings()) {
+                    Toast.makeText(this, getString(R.string.phone_support_no_browser), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onOpenOtaReleases = {
+                if (!otaManager.openReleasesInBrowser()) {
+                    Toast.makeText(this, getString(R.string.phone_support_no_browser), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismissOtaBanner = { otaManager.dismissBanner() },
+            onGrantAllViaShizuku = { service?.grantAllPermissionsViaShizuku() },
+            onDismissShizukuPermReport = { service?.clearShizukuPermReport() },
+            onLoadSelectableAudioApps = { service?.loadSelectableAudioApps() ?: emptyList() },
+            onSetAudioAppFilter = { mode, pkgs -> service?.setAudioAppFilter(mode, pkgs) },
+            onOpenQrScanner = {
+                hasCameraPermission = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                showQrScanner = true
+            },
+            onPinTvShortcut = { target ->
+                val outcome = TvShortcutHelper.pinShortcutForTarget(this, target)
+                val msg = when (outcome) {
+                    is PinShortcutOutcome.Requested -> getString(R.string.phone_shortcut_pinned_toast, target.name)
+                    PinShortcutOutcome.Unsupported -> getString(R.string.phone_shortcut_unsupported_toast)
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
         )
+
+        val shouldOfferAutoGrant = pendingShizukuAutoGrantOffer &&
+            state.shizukuPermissionGranted &&
+            (!state.hasRecordAudio ||
+                !state.hasBluetoothConnect ||
+                !state.hasPostNotifications ||
+                !state.hasNotificationListenerAccess ||
+                !state.hasBatteryExemption ||
+                !state.hasAccessibilityVolumeAccess)
+        if (shouldOfferAutoGrant) {
+            AlertDialog(
+                onDismissRequest = { pendingShizukuAutoGrantOffer = false },
+                title = { Text(stringResource(R.string.phone_shizuku_grant_prompt_title)) },
+                text = { Text(stringResource(R.string.phone_shizuku_grant_prompt_body)) },
+                dismissButton = {
+                    TextButton(onClick = { pendingShizukuAutoGrantOffer = false }) {
+                        Text(stringResource(R.string.phone_shizuku_grant_prompt_later))
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            pendingShizukuAutoGrantOffer = false
+                            service?.grantAllPermissionsViaShizuku()
+                        }
+                    ) {
+                        Text(stringResource(R.string.phone_shizuku_grant_prompt_apply))
+                    }
+                }
+            )
+        }
 
         if (showPermissions) {
             PermissionsOnboardingDialog(
@@ -332,6 +544,7 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 onRequestShizukuPermission = onRequestShizukuPermission,
+                onGrantAllViaShizuku = { service?.grantAllPermissionsViaShizuku() },
                 onDismiss = {
                     showPermissions = false
                     service?.refreshSystemChecks()
@@ -341,6 +554,34 @@ class MainActivity : ComponentActivity() {
 
         if (showDiagnostics) {
             DiagnosticsDialog(state = state, onDismiss = { showDiagnostics = false })
+        }
+
+        if (showQrScanner) {
+            val showSettingsFallback = !hasCameraPermission && cameraPermissionAsked &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+            QrScannerDialog(
+                hasCameraPermission = hasCameraPermission,
+                showCameraSettingsAction = showSettingsFallback,
+                onRequestCameraPermission = { cameraPermLauncher.launch(Manifest.permission.CAMERA) },
+                onOpenAppSettings = {
+                    startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                    )
+                },
+                onTargetResolved = { target ->
+                    val svc = boundService
+                    if (svc != null) {
+                        svc.applyQrConnectTarget(target)
+                    } else {
+                        pendingQrTarget = target
+                    }
+                    val label = target.tvName ?: target.formattedHostPort()
+                    Toast.makeText(this, getString(R.string.phone_qr_connected_banner, label), Toast.LENGTH_SHORT).show()
+                },
+                onDismiss = { showQrScanner = false }
+            )
         }
     }
 
@@ -363,10 +604,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        hasCameraPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
         if (shouldRefreshOnResume) {
             shouldRefreshOnResume = false
             boundService?.refreshSystemChecks()
         }
+        otaManager.refreshInstallCapabilities()
+        otaManager.onResumeCheckPendingInstall()
     }
 
     private fun startStreamingFromVisibleActivity(state: PhoneSenderUiState) {
@@ -427,7 +672,7 @@ class MainActivity : ComponentActivity() {
             val shortcut = ShortcutInfoCompat.Builder(this, "cast_to_tv")
                 .setShortLabel(getString(R.string.phone_shortcut_short))
                 .setLongLabel(getString(R.string.phone_shortcut_long))
-                .setIcon(IconCompat.createWithResource(this, R.drawable.ic_wavebridge_tile))
+                .setIcon(IconCompat.createWithResource(this, R.mipmap.ic_launcher))
                 .setIntent(launchIntent)
                 .build()
             ShortcutManagerCompat.pushDynamicShortcut(this, shortcut)

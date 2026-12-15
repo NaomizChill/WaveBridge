@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -46,22 +48,28 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
 import java.util.Locale
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -89,6 +97,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,6 +117,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ilya.tvstream.sender.R
+import com.ilya.tvstream.sender.capture.AudioAppFilterMode
+import com.ilya.tvstream.sender.capture.SelectableAudioApp
+import com.ilya.tvstream.sender.lyrics.LrclibSearchCandidate
+import com.ilya.tvstream.sender.lyrics.LrclibSearchResult
+import com.ilya.tvstream.sender.ota.PhoneOtaUiState
 import com.ilya.tvstream.sender.service.CaptureModePreference
 import com.ilya.tvstream.sender.service.PairedTvTarget
 import com.ilya.tvstream.sender.service.PhoneDiagnosticsUi
@@ -115,14 +129,18 @@ import com.ilya.tvstream.sender.service.PhoneSenderUiState
 import com.ilya.tvstream.sender.service.TransportPreference
 import com.ilya.tvstream.shared.lyrics.LrcParser
 import com.ilya.tvstream.shared.protocol.AudioQualityPolicy
+import com.ilya.tvstream.shared.protocol.CustomEqSpec
 import com.ilya.tvstream.shared.protocol.EqPreset
 import com.ilya.tvstream.shared.protocol.LatencyProfile
 import com.ilya.tvstream.shared.protocol.LyricsPayload
 import com.ilya.tvstream.shared.protocol.LyricsStatus
 import com.ilya.tvstream.shared.protocol.MediaKind
 import com.ilya.tvstream.shared.protocol.NowPlayingPayload
+import com.ilya.tvstream.shared.protocol.StereoBalancePolicy
 import com.ilya.tvstream.shared.protocol.TvVolumeMode
+import com.ilya.tvstream.shared.protocol.VideoSyncPolicy
 import com.ilya.tvstream.shared.ui.WaveProgressMath
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -163,29 +181,53 @@ fun SenderHomeScreen(
     onOpenPermissionsSheet: () -> Unit,
     onOpenDiagnosticsSheet: () -> Unit,
     onSeekTo: (Long) -> Unit = {},
-    realtimeClockMs: () -> Long = { SystemClock.elapsedRealtime() }
+    realtimeClockMs: () -> Long = { SystemClock.elapsedRealtime() },
+    onSelectCustomEq: () -> Unit = {},
+    onCustomEqBandChanged: (Int, Float) -> Unit = { _, _ -> },
+    onResetCustomEq: () -> Unit = {},
+    onVideoSyncOffsetChanged: (Int) -> Unit = {},
+    onSetTvSleepTimer: (Int) -> Unit = {},
+    onToggleTvAmbientClock: () -> Unit = {},
+    onResetTvPairing: () -> Unit = {},
+    onSearchLyricsCandidates: (suspend (String?) -> LrclibSearchResult)? = null,
+    onSelectLyricsCandidate: (String, LrclibSearchCandidate) -> Unit = { _, _ -> },
+    otaState: PhoneOtaUiState = PhoneOtaUiState(),
+    onCheckUpdates: () -> Unit = {},
+    onDownloadAndInstallUpdate: () -> Unit = {},
+    onCancelUpdateDownload: () -> Unit = {},
+    onToggleOtaAutoCheck: (Boolean) -> Unit = {},
+    onToggleOtaBeta: (Boolean) -> Unit = {},
+    onOpenOtaUnknownSources: () -> Unit = {},
+    onOpenOtaReleases: () -> Unit = {},
+    onDismissOtaBanner: () -> Unit = {},
+    onGrantAllViaShizuku: () -> Unit = {},
+    onDismissShizukuPermReport: () -> Unit = {},
+    onLoadSelectableAudioApps: () -> List<SelectableAudioApp> = { emptyList() },
+    onSetAudioAppFilter: (AudioAppFilterMode, Set<String>) -> Unit = { _, _ -> },
+    onMonoChanged: (Boolean) -> Unit = {},
+    onBalanceChanged: (Float, Boolean) -> Unit = { _, _ -> },
+    onAutoLevelerChanged: (Boolean) -> Unit = {},
+    onOpenQrScanner: () -> Unit = {},
+    onPinTvShortcut: (PairedTvTarget) -> Unit = {}
 ) {
     val context = LocalContext.current
     val readinessKey = SenderUiFormatter.readinessKey(state)
     val readiness = remember(readinessKey, context) { SenderUiFormatter.evaluateReadiness(readinessKey, context) }
     val scroll = rememberScrollState()
+    var showSupportDialog by rememberSaveable { mutableStateOf(false) }
+    var showResetPairingDialog by rememberSaveable { mutableStateOf(false) }
+    var showOtaDialog by rememberSaveable { mutableStateOf(false) }
+    var showAppFilterDialog by rememberSaveable { mutableStateOf(false) }
+    var lyricsPickerTrackKey by rememberSaveable { mutableStateOf<String?>(null) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .verticalScroll(scroll)
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    val topBarBlock: @Composable () -> Unit = {
         // Top App Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.headlineMedium,
@@ -226,7 +268,59 @@ fun SenderHomeScreen(
                 }
             }
         }
+    }
 
+    val otaBannerBlock: @Composable () -> Unit = {
+        val availableRelease = otaState.availableRelease
+        if (availableRelease != null && !otaState.bannerDismissed) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("phone_ota_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.phone_ota_banner_title, availableRelease.tagName),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(onClick = { showOtaDialog = true }) {
+                        Text(stringResource(R.string.phone_ota_banner_action), fontWeight = FontWeight.Bold)
+                    }
+                    IconButton(
+                        onClick = onDismissOtaBanner,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("phone_ota_banner_dismiss")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.phone_action_close),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val heroCardBlock: @Composable () -> Unit = {
         // Hero Connection Card
         val heroContainer = if (state.isStreaming) {
             Color(0xFF172723)
@@ -256,7 +350,7 @@ fun SenderHomeScreen(
                         state.isReconnecting -> stringResource(R.string.phone_badge_reconnecting)
                         state.isStreaming -> stringResource(
                             R.string.phone_badge_live_transport,
-                            state.diagnostics.transportName.ifBlank { stringResource(R.string.phone_diag_not_connected) }
+                            phoneTransportDisplayLabel(state.diagnostics.transportName)
                         )
                         else -> stringResource(R.string.phone_badge_ready)
                     }
@@ -323,7 +417,8 @@ fun SenderHomeScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             itemsIndexed(
                                 items = state.targets,
-                                key = { idx, target -> target.btAddress ?: target.lastLanIp ?: idx }
+                                key = { idx, target -> target.btAddress ?: target.lastLanIp ?: "target_$idx" },
+                                contentType = { _, _ -> "paired_tv_chip" }
                             ) { idx, target ->
                                 FilterChip(
                                     selected = idx == state.selectedTargetIndex,
@@ -342,6 +437,71 @@ fun SenderHomeScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    val pinnableTarget = remember(selectedTarget, state.manualLanIp, state.manualLanPort) {
+                        val manualParsed = com.ilya.tvstream.shared.protocol.WaveBridgeConnectUri.parseLanHostAndPort(
+                            state.manualLanIp,
+                            state.manualLanPort
+                        )
+                        when {
+                            selectedTarget != null -> {
+                                if (manualParsed != null) {
+                                    selectedTarget.copy(lastLanIp = manualParsed.first, lanPort = manualParsed.second)
+                                } else {
+                                    selectedTarget
+                                }
+                            }
+                            manualParsed != null -> {
+                                PairedTvTarget(
+                                    name = manualParsed.first,
+                                    btAddress = null,
+                                    lastLanIp = manualParsed.first,
+                                    lanPort = manualParsed.second
+                                )
+                            }
+                            else -> null
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenQrScanner,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("phone_scan_qr_button")
+                        ) {
+                            Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.phone_action_scan_qr),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (pinnableTarget != null) {
+                            OutlinedButton(
+                                onClick = { onPinTvShortcut(pinnableTarget) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("phone_pin_shortcut_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.phone_action_pin_shortcut),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
 
                     Button(
                         onClick = {
@@ -395,12 +555,26 @@ fun SenderHomeScreen(
                 }
             }
         }
+    }
 
+    val nowPlayingBlock: @Composable () -> Unit = {
         // Now Playing Mirror Card
         state.nowPlaying?.let { np ->
+            val isLanTransport = state.diagnostics.transportName == "LAN TCP" ||
+                state.transportPreference == TransportPreference.LAN_ONLY
+            val effectiveJitterMs = when {
+                state.diagnostics.receiverBufferMs > 0 -> state.diagnostics.receiverBufferMs
+                state.latencyProfile == LatencyProfile.VIDEO -> {
+                    VideoSyncPolicy.effectiveVideoTargetMs(
+                        isLanTransport = isLanTransport,
+                        offsetMs = state.videoSyncOffsetMs
+                    )
+                }
+                else -> 160
+            }
             val lyricsAudioDelayMs = if (state.isStreaming) {
                 LrcParser.computeAudioOutputDelayMs(
-                    jitterBufferMs = state.diagnostics.receiverBufferMs,
+                    jitterBufferMs = effectiveJitterMs,
                     audioTrackLatencyMs = state.diagnostics.audioTrackLatencyMs,
                     rttMs = state.diagnostics.rttMs
                 )
@@ -422,10 +596,29 @@ fun SenderHomeScreen(
                 onRetryLyricsLookup = onRetryLyricsLookup,
                 onAdjustLyricsOffsetMs = onAdjustLyricsOffsetMs,
                 onResetLyricsOffsetMs = onResetLyricsOffsetMs,
+                onOpenLyricsPicker = if (onSearchLyricsCandidates != null) {
+                    { lyricsPickerTrackKey = LrcParser.trackIdentityKey(np) }
+                } else {
+                    null
+                },
                 realtimeClockMs = realtimeClockMs
             )
         }
+    }
 
+    val tvControlsBlock: @Composable () -> Unit = {
+        if (state.isStreaming) {
+            SenderTvScreenAndSleepCard(
+                tvAmbientClockActive = state.tvAmbientClockActive,
+                tvSleepTimerMinutes = state.tvSleepTimerMinutes,
+                tvSleepRemainingSec = state.tvSleepRemainingSec,
+                onToggleTvAmbientClock = onToggleTvAmbientClock,
+                onSetTvSleepTimer = onSetTvSleepTimer
+            )
+        }
+    }
+
+    val settingsAndFooterBlock: @Composable () -> Unit = {
         // Dual-Mode TV Output Volume Card
         SenderTvVolumeCard(
             state = state,
@@ -479,6 +672,98 @@ fun SenderHomeScreen(
                         Text(stringResource(R.string.phone_shizuku_grant_action))
                     }
                 }
+                val hasAnyGrantableMissing =
+                    !state.hasRecordAudio ||
+                        !state.hasBluetoothConnect ||
+                        !state.hasPostNotifications ||
+                        !state.hasNotificationListenerAccess ||
+                        !state.hasBatteryExemption ||
+                        !state.hasAccessibilityVolumeAccess
+                if (state.shizukuRunning && state.shizukuPermissionGranted && hasAnyGrantableMissing) {
+                    Button(
+                        onClick = onGrantAllViaShizuku,
+                        enabled = !state.isGrantingShizukuPermissions,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("phone_home_shizuku_grant_all")
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (state.isGrantingShizukuPermissions) {
+                                    R.string.phone_shizuku_granting
+                                } else {
+                                    R.string.phone_shizuku_grant_all
+                                }
+                            ),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                state.shizukuPermReport?.let { report ->
+                    ShizukuGrantReportCard(
+                        report = report,
+                        onDismiss = onDismissShizukuPermReport
+                    )
+                }
+
+                // Per-app audio capture filter selector
+                val appFilterSummary = remember(
+                    state.audioAppFilterMode,
+                    state.audioAppFilterPackages,
+                    context
+                ) {
+                    formatAudioAppFilterSummary(
+                        context = context,
+                        mode = state.audioAppFilterMode,
+                        packages = state.audioAppFilterPackages
+                    )
+                }
+                Surface(
+                    onClick = { showAppFilterDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (state.audioAppFilterMode != AudioAppFilterMode.ALL_MEDIA) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("phone_app_filter_row")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.phone_app_filter_title),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = appFilterSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.phone_action_open_arrow),
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+
                 if (state.shizukuMmapSilenceHint) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -541,6 +826,13 @@ fun SenderHomeScreen(
                     )
                 }
 
+                if (state.latencyProfile == LatencyProfile.VIDEO) {
+                    VideoSyncOffsetSection(
+                        state = state,
+                        onOffsetChanged = onVideoSyncOffsetChanged
+                    )
+                }
+
                 Text(stringResource(R.string.phone_section_transport_mode), fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
@@ -594,11 +886,25 @@ fun SenderHomeScreen(
                         EqPreset.NIGHT_EQ to stringResource(R.string.phone_eq_night)
                     ).forEach { (preset, label) ->
                         FilterChip(
-                            selected = state.eqPreset == preset,
+                            selected = !state.customEqEnabled && state.eqPreset == preset,
                             onClick = { onSelectEqPreset(preset) },
                             label = { Text(label) }
                         )
                     }
+                    FilterChip(
+                        selected = state.customEqEnabled,
+                        onClick = onSelectCustomEq,
+                        label = { Text(stringResource(R.string.phone_eq_custom)) },
+                        modifier = Modifier.testTag("phone_eq_custom")
+                    )
+                }
+
+                if (state.customEqEnabled) {
+                    CustomEqBandsPanel(
+                        bandsDb = state.customEqBandsDb,
+                        onBandChanged = onCustomEqBandChanged,
+                        onResetBands = onResetCustomEq
+                    )
                 }
 
                 SwitchSettingRow(
@@ -610,6 +916,22 @@ fun SenderHomeScreen(
                     title = stringResource(R.string.phone_switch_loudness),
                     checked = state.loudnessEnabled,
                     onCheckedChange = onLoudnessChanged
+                )
+                SwitchSettingRow(
+                    title = stringResource(R.string.phone_switch_mono),
+                    checked = state.monoEnabled,
+                    onCheckedChange = onMonoChanged,
+                    switchModifier = Modifier.testTag("phone_switch_mono")
+                )
+                SwitchSettingRow(
+                    title = stringResource(R.string.phone_switch_auto_leveler),
+                    checked = state.autoLevelerEnabled,
+                    onCheckedChange = onAutoLevelerChanged,
+                    switchModifier = Modifier.testTag("phone_switch_auto_leveler")
+                )
+                StereoBalanceSection(
+                    balance = state.balance,
+                    onBalanceChanged = onBalanceChanged
                 )
                 SwitchSettingRow(
                     title = stringResource(R.string.phone_switch_pause_call),
@@ -670,9 +992,82 @@ fun SenderHomeScreen(
             }
         }
 
+        // App Updates Row
+        Card(
+            onClick = { showOtaDialog = true },
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("phone_ota_row")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.phone_ota_row_title, otaState.currentVersionName),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    val rel = otaState.availableRelease
+                    Text(
+                        text = when {
+                            rel != null -> stringResource(R.string.phone_ota_banner_title, rel.tagName)
+                            otaState.upToDateConfirmed -> stringResource(R.string.phone_ota_up_to_date, otaState.currentVersionName)
+                            else -> stringResource(R.string.phone_ota_check_now)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (rel != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(stringResource(R.string.phone_action_open_arrow), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // Reset Trusted TV LAN Pairing
+        Card(
+            onClick = { showResetPairingDialog = true },
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("phone_reset_pairing_button")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LinkOff,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = stringResource(R.string.phone_reset_pairing_title),
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(stringResource(R.string.phone_action_open_arrow), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+        }
+
         // Voluntary Project Support Card
         Card(
-            onClick = { openSupportDonationUrl(context) },
+            onClick = { showSupportDialog = true },
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             modifier = Modifier
@@ -711,6 +1106,383 @@ fun SenderHomeScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
     }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        val isWide = maxWidth >= 640.dp
+        if (isWide) {
+            val leftScroll = rememberScrollState()
+            val rightScroll = rememberScrollState()
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 1040.dp)
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(leftScroll)
+                        .testTag("phone_wide_left_pane"),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    topBarBlock()
+                    otaBannerBlock()
+                    heroCardBlock()
+                    nowPlayingBlock()
+                    tvControlsBlock()
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rightScroll)
+                        .testTag("phone_wide_right_pane"),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    settingsAndFooterBlock()
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                topBarBlock()
+                otaBannerBlock()
+                heroCardBlock()
+                nowPlayingBlock()
+                tvControlsBlock()
+                settingsAndFooterBlock()
+            }
+        }
+    }
+
+    if (showSupportDialog) {
+        SupportProjectDialog(onDismiss = { showSupportDialog = false })
+    }
+    if (showResetPairingDialog) {
+        ResetPairingConfirmDialog(
+            onConfirm = onResetTvPairing,
+            onDismiss = { showResetPairingDialog = false }
+        )
+    }
+    if (showOtaDialog) {
+        PhoneOtaDialog(
+            otaState = otaState,
+            onCheckUpdates = onCheckUpdates,
+            onDownloadAndInstall = onDownloadAndInstallUpdate,
+            onCancelDownload = onCancelUpdateDownload,
+            onToggleAutoCheck = onToggleOtaAutoCheck,
+            onToggleBeta = onToggleOtaBeta,
+            onOpenUnknownSources = onOpenOtaUnknownSources,
+            onOpenReleases = onOpenOtaReleases,
+            onDismiss = { showOtaDialog = false }
+        )
+    }
+    val pickerTrackKey = lyricsPickerTrackKey
+    val pickerNowPlaying = state.nowPlaying
+    val searchFn = onSearchLyricsCandidates
+    if (pickerTrackKey != null && pickerNowPlaying != null && searchFn != null) {
+        LyricsCandidatePickerDialog(
+            nowPlaying = pickerNowPlaying,
+            trackKey = pickerTrackKey,
+            onSearch = searchFn,
+            onSelectCandidate = onSelectLyricsCandidate,
+            onDismiss = { lyricsPickerTrackKey = null }
+        )
+    }
+    if (showAppFilterDialog) {
+        AudioAppFilterDialog(
+            initialMode = state.audioAppFilterMode,
+            initialSelectedPackages = state.audioAppFilterPackages,
+            onLoadApps = onLoadSelectableAudioApps,
+            onApply = onSetAudioAppFilter,
+            onDismiss = { showAppFilterDialog = false }
+        )
+    }
+}
+
+private fun formatAudioAppFilterSummary(
+    context: Context,
+    mode: AudioAppFilterMode,
+    packages: Set<String>
+): String {
+    if (mode == AudioAppFilterMode.ALL_MEDIA) {
+        return context.getString(R.string.phone_app_filter_summary_all)
+    }
+    if (packages.isEmpty()) {
+        return context.getString(R.string.phone_app_filter_summary_none_selected)
+    }
+    val pm = context.packageManager
+    val resolvedNames = packages.map { pkg ->
+        runCatching {
+            val ai = pm.getApplicationInfo(pkg, 0)
+            pm.getApplicationLabel(ai).toString().trim()
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: pkg
+    }
+    val preview = if (resolvedNames.size <= 2) {
+        resolvedNames.joinToString(", ")
+    } else {
+        "${resolvedNames.take(2).joinToString(", ")} +${resolvedNames.size - 2}"
+    }
+    return when (mode) {
+        AudioAppFilterMode.ALL_MEDIA -> context.getString(R.string.phone_app_filter_summary_all)
+        AudioAppFilterMode.INCLUDE_SELECTED -> context.getString(R.string.phone_app_filter_summary_include_names, preview)
+        AudioAppFilterMode.EXCLUDE_SELECTED -> context.getString(R.string.phone_app_filter_summary_exclude_names, preview)
+    }
+}
+
+@Composable
+private fun CustomEqBandsPanel(
+    bandsDb: List<Float>,
+    onBandChanged: (Int, Float) -> Unit,
+    onResetBands: () -> Unit
+) {
+    val sanitized = remember(bandsDb) { CustomEqSpec.normalizeUiBands(bandsDb) }
+    var localGains by remember { mutableStateOf(sanitized) }
+    var activeSliderIdx by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(sanitized) {
+        if (activeSliderIdx == null) {
+            localGains = sanitized
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("phone_eq_custom_panel")
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.phone_eq_custom_active_summary),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                )
+                TextButton(
+                    onClick = {
+                        localGains = CustomEqSpec.ZERO_BANDS_DB
+                        onResetBands()
+                    },
+                    modifier = Modifier.testTag("phone_eq_custom_reset")
+                ) {
+                    Text(stringResource(R.string.phone_eq_custom_reset), fontSize = 12.sp)
+                }
+            }
+
+            CustomEqSpec.BAND_FREQUENCIES_HZ.forEachIndexed { idx, freqHz ->
+                val valueDb = localGains.getOrElse(idx) { 0f }
+                val dbText = if (valueDb == 0f) "0.0" else String.format(Locale.US, "%+.1f", valueDb)
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.phone_eq_custom_band_freq, freqHz.toString()),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+                        )
+                        Text(
+                            text = stringResource(R.string.phone_eq_custom_band_db, dbText),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+                        )
+                    }
+                    Slider(
+                        value = valueDb,
+                        onValueChange = { raw ->
+                            activeSliderIdx = idx
+                            val q = CustomEqSpec.quantizeStepDb(raw)
+                            localGains = localGains.toMutableList().also { it[idx] = q }
+                            onBandChanged(idx, q)
+                        },
+                        onValueChangeFinished = {
+                            val finalQ = CustomEqSpec.quantizeStepDb(localGains.getOrElse(idx) { 0f })
+                            activeSliderIdx = null
+                            onBandChanged(idx, finalQ)
+                        },
+                        valueRange = CustomEqSpec.MIN_BAND_DB..CustomEqSpec.MAX_BAND_DB,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("phone_eq_band_slider_$idx")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoSyncOffsetSection(
+    state: PhoneSenderUiState,
+    onOffsetChanged: (Int) -> Unit
+) {
+    var dragOffset by remember { mutableFloatStateOf(state.videoSyncOffsetMs.toFloat()) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(state.videoSyncOffsetMs) {
+        if (!dragging) {
+            dragOffset = state.videoSyncOffsetMs.toFloat()
+        }
+    }
+    val displayOffset = (if (dragging) dragOffset.roundToInt() else state.videoSyncOffsetMs)
+        .coerceIn(VideoSyncPolicy.MIN_OFFSET_MS, VideoSyncPolicy.MAX_OFFSET_MS)
+    val signedMs = if (displayOffset == 0) "0" else String.format(Locale.US, "%+d", displayOffset)
+    val isLan = state.diagnostics.transportName == "LAN TCP" ||
+        state.transportPreference == TransportPreference.LAN_ONLY
+    val targetMs = if (state.diagnostics.receiverBufferMs > 0 && !dragging) {
+        state.diagnostics.receiverBufferMs
+    } else {
+        VideoSyncPolicy.effectiveVideoTargetMs(isLanTransport = isLan, offsetMs = displayOffset)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.phone_video_sync_label, signedMs),
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+                )
+                TextButton(
+                    onClick = {
+                        dragOffset = 0f
+                        onOffsetChanged(0)
+                    },
+                    modifier = Modifier.testTag("phone_video_sync_reset")
+                ) {
+                    Text(stringResource(R.string.phone_video_sync_reset), fontSize = 12.sp)
+                }
+            }
+            Slider(
+                value = dragOffset,
+                onValueChange = { raw ->
+                    dragging = true
+                    dragOffset = raw
+                    val snapped = VideoSyncPolicy.clampOffsetMs(raw.roundToInt())
+                    if (snapped != state.videoSyncOffsetMs) {
+                        onOffsetChanged(snapped)
+                    }
+                },
+                onValueChangeFinished = {
+                    val finalOffset = VideoSyncPolicy.clampOffsetMs(dragOffset.roundToInt())
+                    dragging = false
+                    onOffsetChanged(finalOffset)
+                },
+                valueRange = VideoSyncPolicy.MIN_OFFSET_MS.toFloat()..VideoSyncPolicy.MAX_OFFSET_MS.toFloat(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("phone_video_sync_slider")
+            )
+            Text(
+                text = stringResource(R.string.phone_video_sync_target_hint, targetMs),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SenderTvScreenAndSleepCard(
+    tvAmbientClockActive: Boolean,
+    tvSleepTimerMinutes: Int,
+    tvSleepRemainingSec: Int,
+    onToggleTvAmbientClock: () -> Unit,
+    onSetTvSleepTimer: (Int) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("phone_tv_controls_card")
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(R.string.phone_section_tv_controls), fontWeight = FontWeight.Bold)
+                if (tvSleepRemainingSec > 0) {
+                    val mins = tvSleepRemainingSec / 60
+                    val secs = tvSleepRemainingSec % 60
+                    val formatted = String.format(Locale.US, "%d:%02d", mins, secs)
+                    Text(
+                        text = stringResource(R.string.phone_tv_sleep_remaining, formatted),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                    )
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = tvAmbientClockActive,
+                    onClick = onToggleTvAmbientClock,
+                    label = {
+                        Text(
+                            stringResource(
+                                if (tvAmbientClockActive) R.string.phone_tv_oled_wake
+                                else R.string.phone_tv_oled_enable
+                            )
+                        )
+                    },
+                    modifier = Modifier.testTag("phone_tv_oled_chip")
+                )
+                listOf(
+                    0 to R.string.phone_tv_sleep_off,
+                    15 to R.string.phone_tv_sleep_15,
+                    30 to R.string.phone_tv_sleep_30,
+                    60 to R.string.phone_tv_sleep_60
+                ).forEach { (mins, resId) ->
+                    FilterChip(
+                        selected = tvSleepTimerMinutes == mins,
+                        onClick = { onSetTvSleepTimer(mins) },
+                        label = { Text(stringResource(resId)) },
+                        modifier = Modifier.testTag("phone_tv_sleep_$mins")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun phoneTransportDisplayLabel(rawTransport: String): String = when {
+    rawTransport.isBlank() -> stringResource(R.string.phone_diag_not_connected)
+    rawTransport.equals("LAN TCP", ignoreCase = true) -> stringResource(R.string.phone_transport_wifi_lan)
+    else -> rawTransport
 }
 
 private const val SUPPORT_DONATE_URL = "https://boosty.to/naomizchill/donate"
@@ -893,10 +1665,84 @@ private fun SenderTvVolumeCard(
 }
 
 @Composable
+private fun StereoBalanceSection(
+    balance: Float,
+    onBalanceChanged: (Float, Boolean) -> Unit
+) {
+    var dragBalance by remember { mutableFloatStateOf(StereoBalancePolicy.clamp(balance)) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(balance) {
+        if (!dragging) {
+            dragBalance = StereoBalancePolicy.clamp(balance)
+        }
+    }
+    val displayBalance = StereoBalancePolicy.clamp(if (dragging) dragBalance else balance)
+    val balPct = (abs(displayBalance) * 100f).roundToInt()
+    val balText = when {
+        abs(displayBalance) < 0.01f -> stringResource(R.string.phone_balance_center)
+        displayBalance < 0f -> stringResource(R.string.phone_balance_left_pct, balPct)
+        else -> stringResource(R.string.phone_balance_right_pct, balPct)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("phone_balance_section")
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.phone_balance_label, balText),
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+                )
+                TextButton(
+                    onClick = {
+                        dragBalance = 0f
+                        onBalanceChanged(0f, true)
+                    },
+                    modifier = Modifier.testTag("phone_balance_reset")
+                ) {
+                    Text(stringResource(R.string.phone_balance_reset), fontSize = 12.sp)
+                }
+            }
+            Slider(
+                value = displayBalance,
+                onValueChange = { raw ->
+                    dragging = true
+                    val snapped = ((raw / 0.05f).roundToInt() * 0.05f).coerceIn(
+                        StereoBalancePolicy.MIN_BALANCE,
+                        StereoBalancePolicy.MAX_BALANCE
+                    )
+                    dragBalance = StereoBalancePolicy.clamp(snapped)
+                    onBalanceChanged(dragBalance, false)
+                },
+                onValueChangeFinished = {
+                    val finalBal = StereoBalancePolicy.clamp(dragBalance)
+                    dragging = false
+                    onBalanceChanged(finalBal, true)
+                },
+                valueRange = StereoBalancePolicy.MIN_BALANCE..StereoBalancePolicy.MAX_BALANCE,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("phone_balance_slider")
+            )
+        }
+    }
+}
+
+@Composable
 private fun SwitchSettingRow(
     title: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    switchModifier: Modifier = Modifier
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -909,7 +1755,8 @@ private fun SwitchSettingRow(
         )
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = onCheckedChange,
+            modifier = switchModifier
         )
     }
 }
@@ -930,9 +1777,10 @@ private fun NowPlayingMirrorCard(
     onRetryLyricsLookup: () -> Unit,
     onAdjustLyricsOffsetMs: (Long) -> Unit,
     onResetLyricsOffsetMs: () -> Unit,
+    onOpenLyricsPicker: (() -> Unit)? = null,
     realtimeClockMs: () -> Long
 ) {
-    var lyricsExpanded by remember { mutableStateOf(false) }
+    var lyricsExpanded by rememberSaveable { mutableStateOf(false) }
     val artState by produceState<Pair<ImageBitmap?, Color?>>(initialValue = null to null, key1 = artworkBytes) {
         val bytes = artworkBytes
         if (bytes == null || bytes.isEmpty()) {
@@ -1026,6 +1874,7 @@ private fun NowPlayingMirrorCard(
                 onRetryLyricsLookup = onRetryLyricsLookup,
                 onAdjustLyricsOffsetMs = onAdjustLyricsOffsetMs,
                 onResetLyricsOffsetMs = onResetLyricsOffsetMs,
+                onOpenLyricsPicker = onOpenLyricsPicker,
                 onSeekTo = onSeekTo,
                 realtimeClockMs = realtimeClockMs
             )
@@ -1046,6 +1895,7 @@ private fun PhoneLyricsSection(
     onRetryLyricsLookup: () -> Unit,
     onAdjustLyricsOffsetMs: (Long) -> Unit,
     onResetLyricsOffsetMs: () -> Unit,
+    onOpenLyricsPicker: (() -> Unit)? = null,
     onSeekTo: (Long) -> Unit,
     realtimeClockMs: () -> Long
 ) {
@@ -1096,6 +1946,19 @@ private fun PhoneLyricsSection(
         }
 
         if (expanded) {
+            if (onOpenLyricsPicker != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = onOpenLyricsPicker,
+                        modifier = Modifier.testTag("phone_lyrics_pick_other")
+                    ) {
+                        Text(stringResource(R.string.phone_lyrics_pick_other), fontSize = 12.sp)
+                    }
+                }
+            }
             PhoneExpandedLyricsBody(
                 nowPlaying = nowPlaying,
                 lyrics = lyrics,
@@ -1626,4 +2489,83 @@ internal fun SenderHomePermissionsRequiredPreview() {
             hasBluetoothConnect = false
         )
     )
+}
+
+@Preview(showBackground = true, widthDp = 840, heightDp = 600, name = "Adaptive Wide + Custom EQ")
+@Composable
+internal fun SenderHomeWideCustomEqPreview() {
+    SenderPreviewWrapper(
+        PhoneSenderUiState(
+            isStreaming = true,
+            statusBanner = "Connected to Living Room TV",
+            connectedReceiverName = "Living Room TV",
+            latencyProfile = LatencyProfile.VIDEO,
+            videoSyncOffsetMs = 30,
+            customEqEnabled = true,
+            customEqBandsDb = listOf(4.5f, 1.5f, -2.0f, 3.0f, 5.5f),
+            tvSleepTimerMinutes = 30,
+            tvSleepRemainingSec = 1750,
+            hasRecordAudio = true,
+            hasBluetoothConnect = true,
+            hasPostNotifications = true,
+            hasNotificationListenerAccess = true,
+            hasBatteryExemption = true,
+            nowPlaying = NowPlayingPayload(
+                title = "Midnight City",
+                artist = "M83",
+                appLabel = "YouTube Music",
+                mediaKind = MediaKind.MUSIC,
+                isPlaying = true,
+                positionMs = 84_000L,
+                durationMs = 243_000L,
+                supportsSeek = true
+            ),
+            diagnostics = PhoneDiagnosticsUi(
+                transportName = "LAN TCP",
+                codecName = "PCM 10ms",
+                receiverBufferMs = 70,
+                rttMs = 9L
+            )
+        )
+    )
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 680, name = "Support Project Dialog")
+@Composable
+internal fun SupportProjectDialogPreview() {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Color(0xFF6FB3A0),
+            onPrimary = Color(0xFF0A1C17),
+            background = Color(0xFF121417),
+            surface = Color(0xFF181B1F),
+            surfaceContainerLow = Color(0xFF16191D)
+        )
+    ) {
+        SupportProjectDialog(onDismiss = {})
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 480, name = "Custom EQ 5-Band Panel")
+@Composable
+internal fun CustomEqPanelPreview() {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Color(0xFF6FB3A0),
+            onPrimary = Color(0xFF0A1C17),
+            background = Color(0xFF121417),
+            surface = Color(0xFF181B1F),
+            surfaceContainerLow = Color(0xFF16191D)
+        )
+    ) {
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            Box(modifier = Modifier.padding(16.dp)) {
+                CustomEqBandsPanel(
+                    bandsDb = listOf(4.5f, 1.5f, -2.0f, 3.0f, 5.5f),
+                    onBandChanged = { _, _ -> },
+                    onResetBands = {}
+                )
+            }
+        }
+    }
 }

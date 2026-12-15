@@ -1,0 +1,6 @@
+• 5-band custom EQ, Mono, L-R Balance, Auto-Leveler, and per-TV profiles
+• Per-app audio filter, LRCLIB picker, and Video lip-sync offset
+• QR quick-connect, 1×1 widget, and per-TV pinned shortcuts
+• TV source icons and labels (Android, Windows, Steam Deck, Linux, macOS)
+• GitHub OTA updates, sleep timer / OLED controls, Shizuku 1-tap setup, TV Permissions
+• 13 languages, quiet Shizuku start/stop, and steadier Wi-Fi / LAN

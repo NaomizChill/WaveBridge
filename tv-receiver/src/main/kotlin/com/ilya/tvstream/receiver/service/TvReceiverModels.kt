@@ -1,10 +1,12 @@
 package com.ilya.tvstream.receiver.service
 
+import com.ilya.tvstream.shared.protocol.CustomEqSpec
 import com.ilya.tvstream.shared.protocol.EqPreset
 import com.ilya.tvstream.shared.protocol.LatencyProfile
 import com.ilya.tvstream.shared.protocol.LyricsPayload
 import com.ilya.tvstream.shared.protocol.MediaKind
 import com.ilya.tvstream.shared.protocol.NowPlayingPayload
+import com.ilya.tvstream.shared.protocol.SourcePlatform
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -20,6 +22,12 @@ data class HistoryEntry(
 enum class TvPromptKind {
     TAKEOVER,
     TRUST_NEW_LAN_DEVICE
+}
+
+enum class LyricsFontSize {
+    COMPACT,
+    NORMAL,
+    LARGE
 }
 
 data class TakeoverPromptUi(
@@ -46,6 +54,7 @@ data class TvDiagnosticsUi(
 data class TvReceiverUiState(
     val isConnected: Boolean = false,
     val connectedDeviceName: String? = null,
+    val connectedSourcePlatform: String = SourcePlatform.ANDROID,
     val btAdapterName: String = "Android TV",
     val lanIpAddress: String? = null,
     val lanPort: Int = 47820,
@@ -56,8 +65,14 @@ data class TvReceiverUiState(
     val latencyProfile: LatencyProfile = LatencyProfile.MUSIC,
     val bitrateKbps: Int = 192,
     val eqPreset: EqPreset = EqPreset.ORIGINAL,
+    val customEqEnabled: Boolean = false,
+    val customEqBandsDb: List<Float> = CustomEqSpec.ZERO_BANDS_DB,
     val nightModeDrcEnabled: Boolean = false,
     val loudnessEnabled: Boolean = false,
+    val videoSyncOffsetMs: Int = 0,
+    val monoEnabled: Boolean = false,
+    val balance: Float = 0f,
+    val autoLevelerEnabled: Boolean = false,
     val pureOledBackground: Boolean = false,
     val toslinkKeepAliveEnabled: Boolean = true,
     val sleepTimerMinutes: Int? = null,
@@ -72,15 +87,21 @@ data class TvReceiverUiState(
     val history: List<HistoryEntry> = emptyList(),
     val lyrics: LyricsPayload? = null,
     val lyricsOffsetMs: Long = 0L,
+    val lyricsFontSize: LyricsFontSize = LyricsFontSize.NORMAL,
+    val trustedPhoneCount: Int = 0,
     val takeoverPrompt: TakeoverPromptUi? = null,
     val diagnostics: TvDiagnosticsUi = TvDiagnosticsUi(),
-    val hasBluetoothConnectPermission: Boolean = true
+    val hasBluetoothConnectPermission: Boolean = true,
+    val hasBluetoothAdvertisePermission: Boolean = true,
+    val hasPostNotificationsPermission: Boolean = true,
+    val canInstallUpdatesPermission: Boolean = true
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is TvReceiverUiState) return false
         return isConnected == other.isConnected &&
             connectedDeviceName == other.connectedDeviceName &&
+            connectedSourcePlatform == other.connectedSourcePlatform &&
             btAdapterName == other.btAdapterName &&
             lanIpAddress == other.lanIpAddress &&
             lanPort == other.lanPort &&
@@ -92,8 +113,14 @@ data class TvReceiverUiState(
             latencyProfile == other.latencyProfile &&
             bitrateKbps == other.bitrateKbps &&
             eqPreset == other.eqPreset &&
+            customEqEnabled == other.customEqEnabled &&
+            customEqBandsDb == other.customEqBandsDb &&
             nightModeDrcEnabled == other.nightModeDrcEnabled &&
             loudnessEnabled == other.loudnessEnabled &&
+            videoSyncOffsetMs == other.videoSyncOffsetMs &&
+            monoEnabled == other.monoEnabled &&
+            balance == other.balance &&
+            autoLevelerEnabled == other.autoLevelerEnabled &&
             pureOledBackground == other.pureOledBackground &&
             toslinkKeepAliveEnabled == other.toslinkKeepAliveEnabled &&
             sleepTimerMinutes == other.sleepTimerMinutes &&
@@ -108,14 +135,20 @@ data class TvReceiverUiState(
             history == other.history &&
             lyrics == other.lyrics &&
             lyricsOffsetMs == other.lyricsOffsetMs &&
+            lyricsFontSize == other.lyricsFontSize &&
+            trustedPhoneCount == other.trustedPhoneCount &&
             takeoverPrompt == other.takeoverPrompt &&
             diagnostics == other.diagnostics &&
-            hasBluetoothConnectPermission == other.hasBluetoothConnectPermission
+            hasBluetoothConnectPermission == other.hasBluetoothConnectPermission &&
+            hasBluetoothAdvertisePermission == other.hasBluetoothAdvertisePermission &&
+            hasPostNotificationsPermission == other.hasPostNotificationsPermission &&
+            canInstallUpdatesPermission == other.canInstallUpdatesPermission
     }
 
     override fun hashCode(): Int {
         var result = isConnected.hashCode()
         result = 31 * result + (connectedDeviceName?.hashCode() ?: 0)
+        result = 31 * result + connectedSourcePlatform.hashCode()
         result = 31 * result + btAdapterName.hashCode()
         result = 31 * result + (lanIpAddress?.hashCode() ?: 0)
         result = 31 * result + lanPort
@@ -126,8 +159,14 @@ data class TvReceiverUiState(
         result = 31 * result + latencyProfile.hashCode()
         result = 31 * result + bitrateKbps
         result = 31 * result + eqPreset.hashCode()
+        result = 31 * result + customEqEnabled.hashCode()
+        result = 31 * result + customEqBandsDb.hashCode()
         result = 31 * result + nightModeDrcEnabled.hashCode()
         result = 31 * result + loudnessEnabled.hashCode()
+        result = 31 * result + videoSyncOffsetMs
+        result = 31 * result + monoEnabled.hashCode()
+        result = 31 * result + balance.hashCode()
+        result = 31 * result + autoLevelerEnabled.hashCode()
         result = 31 * result + pureOledBackground.hashCode()
         result = 31 * result + toslinkKeepAliveEnabled.hashCode()
         result = 31 * result + (sleepTimerMinutes ?: 0)
@@ -142,9 +181,14 @@ data class TvReceiverUiState(
         result = 31 * result + history.hashCode()
         result = 31 * result + (lyrics?.hashCode() ?: 0)
         result = 31 * result + lyricsOffsetMs.hashCode()
+        result = 31 * result + lyricsFontSize.hashCode()
+        result = 31 * result + trustedPhoneCount
         result = 31 * result + (takeoverPrompt?.hashCode() ?: 0)
         result = 31 * result + diagnostics.hashCode()
         result = 31 * result + hasBluetoothConnectPermission.hashCode()
+        result = 31 * result + hasBluetoothAdvertisePermission.hashCode()
+        result = 31 * result + hasPostNotificationsPermission.hashCode()
+        result = 31 * result + canInstallUpdatesPermission.hashCode()
         return result
     }
 }

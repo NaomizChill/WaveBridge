@@ -49,8 +49,11 @@ import com.ilya.tvstream.shared.protocol.MediaKind
 import com.ilya.tvstream.shared.protocol.NowPlayingPayload
 import com.ilya.tvstream.shared.protocol.ProfileOrigin
 import com.ilya.tvstream.shared.protocol.ProfileUpdatePayload
+import com.ilya.tvstream.shared.protocol.ProtocolPayloadCodec
 import com.ilya.tvstream.shared.protocol.RemoteAction
 import com.ilya.tvstream.shared.protocol.RemoteCommandPayload
+import com.ilya.tvstream.shared.protocol.TvVolumeMode
+import com.ilya.tvstream.shared.protocol.VolumeControlPayload
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -80,6 +83,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -301,6 +305,26 @@ class PhoneAndroidComponentsTest {
         service.onRemoteCommandReceived(RemoteCommandPayload(RemoteAction.SEEK_TO, seekPositionMs = -200L))
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0L, service.uiState.value.nowPlaying?.positionMs)
+
+        // Optimistic sleep timer & OLED clock state stays resilient against an in-flight stale heartbeat pong
+        stateFlow.value = stateFlow.value.copy(isStreaming = true)
+        service.setTvSleepTimer(15)
+        service.toggleTvAmbientClock()
+        assertEquals(15, service.uiState.value.tvSleepTimerMinutes)
+        assertEquals(900, service.uiState.value.tvSleepRemainingSec)
+        assertTrue(service.uiState.value.tvAmbientClockActive)
+        service.onHeartbeatPong(
+            8L,
+            HeartbeatPayload(
+                clientTimeMs = System.currentTimeMillis() - 8L,
+                tvAmbientClockActive = false,
+                tvSleepTimerMinutes = 0,
+                tvSleepRemainingSec = 0
+            )
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(15, service.uiState.value.tvSleepTimerMinutes)
+        assertTrue(service.uiState.value.tvAmbientClockActive)
 
         service.onDisconnected(DisconnectReason.UNEXPECTED_DROP, "Lost")
         service.onDisconnected(DisconnectReason.PREEMPTED_BY_OTHER, "Other")
@@ -1719,6 +1743,24 @@ class PhoneAndroidComponentsTest {
             ): Boolean = false
 
             override fun destroy() {}
+
+            override fun installApkStream(
+                apkFd: android.os.ParcelFileDescriptor?,
+                sizeBytes: Long
+            ): String? {
+                apkFd?.close()
+                return null
+            }
+
+            override fun grantWaveBridgePermissions(clientToken: android.os.IBinder?): String = "{}"
+
+            override fun startCaptureLoopbackFiltered(
+                sampleRateHz: Int,
+                writeFd: android.os.ParcelFileDescriptor?,
+                deathToken: android.os.IBinder?,
+                filterMode: Int,
+                targetUids: IntArray?
+            ): String? = null
         }
         shizukuField.set(service, fakeShizuku)
 
@@ -2309,6 +2351,20 @@ class PhoneAndroidComponentsTest {
             android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
             SenderForegroundService.wifiLockModeForApi(android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
         )
+        assertEquals(
+            android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+            SenderForegroundService.wifiLockModeForProfile(
+                LatencyProfile.MUSIC,
+                android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            )
+        )
+        assertEquals(
+            android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+            SenderForegroundService.wifiLockModeForProfile(
+                LatencyProfile.VIDEO,
+                android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            )
+        )
     }
 
     @Test
@@ -2435,8 +2491,9 @@ class PhoneAndroidComponentsTest {
         }
     }
 
+    @Suppress("DEPRECATION")
     @Test
-    fun senderWifiLockOnlyHeldInVideoLatencyProfileAndReleasedInMusicAndStop() {
+    fun senderWifiLockHeldOnActiveLanInMusicAndVideoAndReleasedOnBtOrStop() {
         val svcController = Robolectric.buildService(SenderForegroundService::class.java).create()
         val service = svcController.get()
         try {
@@ -2445,6 +2502,7 @@ class PhoneAndroidComponentsTest {
             val uiFlow = uiFlowField.get(service) as kotlinx.coroutines.flow.MutableStateFlow<com.ilya.tvstream.sender.service.PhoneSenderUiState>
             val wakeField = SenderForegroundService::class.java.getDeclaredField("partialWakeLock").apply { isAccessible = true }
             val wifiField = SenderForegroundService::class.java.getDeclaredField("wifiLock").apply { isAccessible = true }
+            val modeField = SenderForegroundService::class.java.getDeclaredField("activeWifiLockMode").apply { isAccessible = true }
 
             uiFlow.value = uiFlow.value.copy(isStreaming = true, latencyProfile = LatencyProfile.MUSIC)
             service.onTransportConnected("LAN TCP", "Living Room TV", "192.168.1.9", isHandover = false)
@@ -2453,12 +2511,17 @@ class PhoneAndroidComponentsTest {
             val wake1 = wakeField.get(service) as? android.os.PowerManager.WakeLock
             val wifi1 = wifiField.get(service) as? android.net.wifi.WifiManager.WifiLock
             assertTrue("Partial wake lock must be held while streaming", wake1?.isHeld == true)
-            assertFalse("Low-latency Wi-Fi lock must NOT be held in MUSIC profile", wifi1?.isHeld == true)
+            assertTrue("HIGH_PERF Wi-Fi lock must be held in MUSIC profile on active LAN", wifi1?.isHeld == true)
+            assertEquals(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, modeField.get(service))
 
             service.setLatencyProfile(LatencyProfile.VIDEO)
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             val wifi2 = wifiField.get(service) as? android.net.wifi.WifiManager.WifiLock
-            assertTrue("Wi-Fi lock must be acquired when switching to VIDEO while streaming", wifi2?.isHeld == true)
+            assertTrue("Wi-Fi lock must remain acquired when switching to VIDEO while streaming", wifi2?.isHeld == true)
+            assertEquals(
+                SenderForegroundService.wifiLockModeForApi(android.os.Build.VERSION.SDK_INT),
+                modeField.get(service)
+            )
 
             service.onProfileUpdateReceived(
                 ProfileUpdatePayload(
@@ -2473,13 +2536,26 @@ class PhoneAndroidComponentsTest {
                 )
             )
             Shadows.shadowOf(Looper.getMainLooper()).idle()
-            assertFalse("Wi-Fi lock must be released when receiver switches back to MUSIC", wifi2?.isHeld == true)
+            val wifi3 = wifiField.get(service) as? android.net.wifi.WifiManager.WifiLock
+            assertTrue("HIGH_PERF Wi-Fi lock must remain held when receiver switches back to MUSIC", wifi3?.isHeld == true)
+            assertEquals(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, modeField.get(service))
             assertTrue("Partial wake lock must remain held in MUSIC", wake1?.isHeld == true)
 
+            // Bluetooth transport must NOT keep Wi-Fi lock
+            service.onTransportConnected("BT RFCOMM", "Living Room TV", null, isHandover = false)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val wifiBt = wifiField.get(service) as? android.net.wifi.WifiManager.WifiLock
+            assertFalse("Wi-Fi lock must be released on BT RFCOMM transport", wifiBt?.isHeld == true)
+
+            service.onTransportConnected("LAN TCP", "Living Room TV", "192.168.1.9", isHandover = false)
             service.setLatencyProfile(LatencyProfile.VIDEO)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val wifiLan2 = wifiField.get(service) as? android.net.wifi.WifiManager.WifiLock
+            assertTrue(wifiLan2?.isHeld == true)
+
             service.stopStreamingSession("Done")
             Shadows.shadowOf(Looper.getMainLooper()).idle()
-            assertFalse(wifi2?.isHeld == true)
+            assertFalse(wifiLan2?.isHeld == true)
             assertFalse(wake1?.isHeld == true)
         } finally {
             svcController.destroy()
@@ -2972,5 +3048,585 @@ class PhoneAndroidComponentsTest {
         } finally {
             c2.destroy()
         }
+    }
+
+    @Test
+    fun shizukuPermissionGranterPreservesAccessibilityServicesAndHandlesFirmwareBlock() {
+        // 1) Merge helper handles "null", blank, existing services (TalkBack / Shizuku pairing), and deduplication
+        val (fromNull, nullPresent) = com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.mergeAccessibilityServices("null")
+        assertFalse(nullPresent)
+        assertEquals(com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.ACCESSIBILITY_SERVICE_COMPONENT, fromNull)
+
+        val existing = "com.google.android.marvin.talkback/.TalkBackService:moe.shizuku.privileged.api/moe.shizuku.manager.adb.AdbPairingAccessibilityService"
+        val (merged, already) = com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.mergeAccessibilityServices(existing)
+        assertFalse(already)
+        assertTrue(merged.startsWith(existing))
+        assertTrue(merged.contains(com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.ACCESSIBILITY_SERVICE_COMPONENT))
+
+        val (_, idempotentFull) = com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.mergeAccessibilityServices(merged)
+        assertTrue(idempotentFull)
+        val (_, idempotentShort) = com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.mergeAccessibilityServices(
+            "$existing:${com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.ACCESSIBILITY_SERVICE_SHORT_COMPONENT}"
+        )
+        assertTrue(idempotentShort)
+
+        // 2) Full whitelist command execution & preservation + MIUI firmware block honesty
+        val recordedCalls = mutableListOf<List<String>>()
+        var currentA11y = "moe.shizuku.privileged.api/moe.shizuku.manager.adb.AdbPairingAccessibilityService"
+        var currentA11yMaster = "0"
+        val okReport = com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.executeBatchGrant(
+            context = null,
+            sdkInt = 36,
+            permissionChecker = { true },
+            runner = { argv ->
+                recordedCalls += argv
+                when {
+                    argv == listOf("settings", "get", "secure", "enabled_accessibility_services") ->
+                        com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.CommandOutput(0, currentA11y)
+                    argv.take(4) == listOf("settings", "put", "secure", "enabled_accessibility_services") -> {
+                        currentA11y = argv[4]
+                        com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.CommandOutput(0, "")
+                    }
+                    argv == listOf("settings", "put", "secure", "accessibility_enabled", "1") -> {
+                        currentA11yMaster = "1"
+                        com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.CommandOutput(0, "")
+                    }
+                    argv == listOf("settings", "get", "secure", "accessibility_enabled") ->
+                        com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.CommandOutput(0, currentA11yMaster)
+                    else -> com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.CommandOutput(0, "Success")
+                }
+            }
+        )
+        assertTrue(okReport.allGranted())
+        assertFalse(okReport.accessibilityBlockedByFirmware)
+        assertTrue(
+            recordedCalls.any {
+                it == listOf("appops", "set", "com.ilya.tvstream.sender", "ACCESS_RESTRICTED_SETTINGS", "allow")
+            }
+        )
+        assertTrue(
+            recordedCalls.any {
+                it == listOf(
+                    "cmd",
+                    "notification",
+                    "allow_listener",
+                    "com.ilya.tvstream.sender/com.ilya.tvstream.sender.metadata.WaveBridgeNotificationListener"
+                )
+            }
+        )
+        assertTrue(
+            recordedCalls.any { it == listOf("dumpsys", "deviceidle", "whitelist", "+com.ilya.tvstream.sender") }
+        )
+        assertTrue(
+            currentA11y.contains("moe.shizuku.privileged.api/moe.shizuku.manager.adb.AdbPairingAccessibilityService") &&
+                currentA11y.contains(com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.ACCESSIBILITY_SERVICE_COMPONENT)
+        )
+
+        // MIUI/HyperOS blocks writing enabled_accessibility_services -> must not crash, reports honest manual status
+        val blockedReport = com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.executeBatchGrant(
+            context = null,
+            sdkInt = 36,
+            permissionChecker = { true },
+            runner = { argv ->
+                if (argv.take(3) == listOf("settings", "put", "secure")) {
+                    com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.CommandOutput(
+                        255,
+                        "java.lang.SecurityException: Permission denial: writing to settings requires:android.permission.WRITE_SECURE_SETTINGS"
+                    )
+                } else {
+                    com.ilya.tvstream.sender.shizuku.ShizukuPermissionGranter.CommandOutput(0, "")
+                }
+            }
+        )
+        assertTrue(blockedReport.authorized)
+        assertTrue(blockedReport.recordAudioGranted)
+        assertTrue(blockedReport.restrictedSettingsAllowed)
+        assertTrue(blockedReport.notificationListenerAllowed)
+        assertTrue(blockedReport.batteryOptimizationIgnored)
+        assertFalse(blockedReport.accessibilityEnabled)
+        assertTrue(blockedReport.accessibilityBlockedByFirmware)
+    }
+
+    @Test
+    fun shizukuAudioUserServiceValidatesCallerUidAndClientTokenOnGrant() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val svc = ShizukuAudioUserService(ctx) {}
+
+        // 1) Unauthorized UID rejected before token check
+        svc.callerUidVerifier = { false }
+        val unauthJson = svc.grantWaveBridgePermissions(Binder())
+        val unauthReport = com.ilya.tvstream.sender.shizuku.ShizukuPermissionGrantReport.fromWireJson(unauthJson)!!
+        assertFalse(unauthReport.authorized)
+
+        // 2) Registered client token mismatch rejected
+        svc.callerUidVerifier = { true }
+        val regToken = Binder()
+        svc.registerClientToken(regToken)
+        val wrongTokenReport = com.ilya.tvstream.sender.shizuku.ShizukuPermissionGrantReport.fromWireJson(
+            svc.grantWaveBridgePermissions(Binder())
+        )!!
+        assertFalse(wrongTokenReport.authorized)
+
+        // 3) Null token rejected
+        val nullTokenReport = com.ilya.tvstream.sender.shizuku.ShizukuPermissionGrantReport.fromWireJson(
+            svc.grantWaveBridgePermissions(null)
+        )!!
+        assertFalse(nullTokenReport.authorized)
+    }
+
+    @Test
+    fun activeMediaMonitorPrioritizesPlayingPackagesAndSenderServicePersistsAppFilter() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        app.getSharedPreferences("wavebridge_sender", Context.MODE_PRIVATE).edit().clear().commit()
+
+        val mm = app.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val sPaused = MediaSession(app, "PausedSess")
+        val cPaused = MediaController(app, sPaused.sessionToken)
+        Shadows.shadowOf(cPaused).apply {
+            setPackageName("org.telegram.messenger")
+            setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PAUSED, 1000L, 1.0f).build())
+        }
+        val sPlaying = MediaSession(app, "PlayingSess")
+        val cPlaying = MediaController(app, sPlaying.sessionToken)
+        Shadows.shadowOf(cPlaying).apply {
+            setPackageName("ru.yandex.music")
+            setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 2000L, 1.0f).build())
+        }
+        Shadows.shadowOf(mm).addController(cPaused)
+        Shadows.shadowOf(mm).addController(cPlaying)
+
+        enableNotificationListener(app)
+
+        val monitor = com.ilya.tvstream.sender.metadata.ActiveMediaMonitor(context = app) { _, _ -> }
+        monitor.start()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val snap = monitor.activeMediaPackagesSnapshot()
+        assertEquals(2, snap.size)
+        assertEquals("ru.yandex.music", snap[0].packageName)
+        assertTrue(snap[0].isPlaying)
+        assertEquals("org.telegram.messenger", snap[1].packageName)
+        assertFalse(snap[1].isPlaying)
+        monitor.stop()
+        sPaused.release()
+        sPlaying.release()
+
+        // Persistence roundtrip in SenderForegroundService
+        val c1 = Robolectric.buildService(SenderForegroundService::class.java).create()
+        val s1 = c1.get()
+        try {
+            s1.setAudioAppFilter(
+                com.ilya.tvstream.sender.capture.AudioAppFilterMode.INCLUDE_SELECTED,
+                setOf("ru.yandex.music", "com.google.android.youtube")
+            )
+            assertEquals(
+                com.ilya.tvstream.sender.capture.AudioAppFilterMode.INCLUDE_SELECTED,
+                s1.uiState.value.audioAppFilterMode
+            )
+            assertEquals(setOf("ru.yandex.music", "com.google.android.youtube"), s1.uiState.value.audioAppFilterPackages)
+        } finally {
+            c1.destroy()
+        }
+
+        val c2 = Robolectric.buildService(SenderForegroundService::class.java).create()
+        val s2 = c2.get()
+        try {
+            assertEquals(
+                com.ilya.tvstream.sender.capture.AudioAppFilterMode.INCLUDE_SELECTED,
+                s2.uiState.value.audioAppFilterMode
+            )
+            assertEquals(setOf("ru.yandex.music", "com.google.android.youtube"), s2.uiState.value.audioAppFilterPackages)
+        } finally {
+            c2.destroy()
+        }
+    }
+
+    @Test
+    fun senderForegroundServicePersistsAndSyncsMonoBalanceAndAutoLeveler() {
+        val c1 = Robolectric.buildService(SenderForegroundService::class.java).create()
+        val s1 = c1.get()
+        try {
+            s1.setMonoEnabled(true)
+            s1.setStereoBalance(-1.6f, immediateSync = true) // clamped to -1.0f
+            s1.setAutoLevelerEnabled(true)
+
+            assertTrue(s1.uiState.value.monoEnabled)
+            assertEquals(-1.0f, s1.uiState.value.balance, 0.0001f)
+            assertTrue(s1.uiState.value.autoLevelerEnabled)
+        } finally {
+            c1.destroy()
+        }
+
+        val c2 = Robolectric.buildService(SenderForegroundService::class.java).create()
+        val s2 = c2.get()
+        try {
+            assertTrue(s2.uiState.value.monoEnabled)
+            assertEquals(-1.0f, s2.uiState.value.balance, 0.0001f)
+            assertTrue(s2.uiState.value.autoLevelerEnabled)
+
+            s2.onProfileUpdateReceived(
+                ProfileUpdatePayload(
+                    revision = System.currentTimeMillis() + 50_000L,
+                    origin = ProfileOrigin.RECEIVER,
+                    latencyProfile = s2.uiState.value.latencyProfile,
+                    codec = com.ilya.tvstream.shared.protocol.AudioCodecMode.PCM_20MS,
+                    eqPreset = s2.uiState.value.eqPreset,
+                    nightModeDrcEnabled = s2.uiState.value.nightModeDrcEnabled,
+                    loudnessEnabled = s2.uiState.value.loudnessEnabled,
+                    bitrateKbps = 1536,
+                    monoEnabled = false,
+                    balance = 0.75f,
+                    autoLevelerEnabled = false
+                )
+            )
+            assertFalse(s2.uiState.value.monoEnabled)
+            assertEquals(0.75f, s2.uiState.value.balance, 0.0001f)
+            assertFalse(s2.uiState.value.autoLevelerEnabled)
+        } finally {
+            c2.destroy()
+        }
+    }
+
+    @Test
+    fun senderForegroundServiceAppliesQrAndPinnedShortcutTargetsAndMaintainsLastTvNamePref() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val c1 = Robolectric.buildService(SenderForegroundService::class.java).create()
+        val s1 = c1.get()
+        try {
+            s1.setTransportPreference(TransportPreference.BLUETOOTH_ONLY)
+            s1.applyQrConnectTarget(
+                com.ilya.tvstream.shared.protocol.LanQrConnectTarget(
+                    host = "192.168.1.9",
+                    port = 47821,
+                    tvName = "RT-G2 Next"
+                )
+            )
+            assertEquals("192.168.1.9:47821", s1.uiState.value.manualLanIp)
+            assertEquals(47821, s1.uiState.value.manualLanPort)
+            assertEquals(TransportPreference.AUTO_LAN_FIRST, s1.uiState.value.transportPreference)
+            assertTrue(s1.uiState.value.targets.any { it.name == "RT-G2 Next" && it.lastLanIp == "192.168.1.9" })
+
+            s1.setTransportPreference(TransportPreference.BLUETOOTH_ONLY)
+            s1.applyPinnedShortcutTarget(
+                host = "192.168.1.55",
+                port = 47820,
+                btAddress = null,
+                tvName = "Bedroom TV"
+            )
+            assertEquals("192.168.1.55", s1.uiState.value.manualLanIp)
+            assertEquals("Bedroom TV", s1.uiState.value.targets[s1.uiState.value.selectedTargetIndex].name)
+            assertEquals(TransportPreference.AUTO_LAN_FIRST, s1.uiState.value.transportPreference)
+
+            // BT-only pinned shortcut must switch LAN_ONLY away cleanly
+            s1.setTransportPreference(TransportPreference.LAN_ONLY)
+            s1.applyPinnedShortcutTarget(
+                host = null,
+                port = 47820,
+                btAddress = "AA:BB:CC:DD:EE:FF",
+                tvName = "BT Soundbar"
+            )
+            assertEquals(TransportPreference.BLUETOOTH_ONLY, s1.uiState.value.transportPreference)
+
+            val prefs = ctx.getSharedPreferences("wavebridge_sender", Context.MODE_PRIVATE)
+            assertEquals("BT Soundbar", prefs.getString("last_tv_name", null))
+        } finally {
+            c1.destroy()
+        }
+    }
+
+    @Test
+    fun widgetProviderBuildsRemoteViewsAndTrampolineTogglesOrForwardsShortcutTargets() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val target = PairedTvTarget("RT-G2 Next", "11:22:33:44:55:66", "192.168.1.9", 47820)
+
+        val idleRv = com.ilya.tvstream.sender.widget.WaveBridgeWidgetProvider.buildWidgetRemoteViews(
+            context = app,
+            isStreaming = false,
+            tvName = "RT-G2 Next"
+        )
+        assertNotNull(idleRv)
+        val liveRv = com.ilya.tvstream.sender.widget.WaveBridgeWidgetProvider.buildWidgetRemoteViews(
+            context = app,
+            isStreaming = true,
+            tvName = null
+        )
+        assertNotNull(liveRv)
+
+        // Inflated 1x1 widget must expose @android:id/background with clipToOutline enabled and crisp icon + label bounds
+        val hostParent = android.widget.FrameLayout(app)
+        val idleRoot = idleRv.apply(app, hostParent)
+        val bgView = idleRoot.findViewById<android.view.View>(android.R.id.background)
+        assertNotNull("Widget root must use @android:id/background for Android 12+ rounded corner enforcement", bgView)
+        assertTrue("Widget background view must enable clipToOutline", bgView.clipToOutline)
+        val idleLabel = idleRoot.findViewById<android.widget.TextView>(R.id.widget_label)
+        assertEquals("RT-G2 Next", idleLabel.text.toString())
+
+        val liveRoot = liveRv.apply(app, hostParent)
+        val liveLabel = liveRoot.findViewById<android.widget.TextView>(R.id.widget_label)
+        assertEquals(app.getString(R.string.phone_widget_status_live), liveLabel.text.toString())
+        assertEquals(1, liveLabel.maxLines)
+        assertEquals(android.text.TextUtils.TruncateAt.END, liveLabel.ellipsize)
+        assertEquals(android.widget.TextView.AUTO_SIZE_TEXT_TYPE_UNIFORM, liveLabel.autoSizeTextType)
+
+        val longNameRv = com.ilya.tvstream.sender.widget.WaveBridgeWidgetProvider.buildWidgetRemoteViews(
+            context = app,
+            isStreaming = false,
+            tvName = "Living Room Samsung QLED 65"
+        )
+        val longNameLabel = longNameRv.apply(app, hostParent).findViewById<android.widget.TextView>(R.id.widget_label)
+        assertEquals("Living Room Samsung QLED 65", longNameLabel.text.toString())
+        assertEquals(1, longNameLabel.maxLines)
+        assertEquals(android.text.TextUtils.TruncateAt.END, longNameLabel.ellipsize)
+
+        // SDK 31+ drawable-v31 shapes must NOT include outer stroke that gets clipped by launcher corner masks
+        val idleShape = app.resources.getXml(R.drawable.bg_wavebridge_widget_idle)
+        var hasStroke = false
+        while (idleShape.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (idleShape.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && idleShape.name == "stroke") {
+                hasStroke = true
+            }
+        }
+        idleShape.close()
+        assertFalse("Widget idle background drawable must not have an outer stroke that clips on rounded launchers", hasStroke)
+
+        val activeShape = app.resources.getXml(R.drawable.bg_wavebridge_widget_active)
+        var hasActiveStroke = false
+        var hasSystemCornerAttr = false
+        while (activeShape.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (activeShape.eventType == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                if (activeShape.name == "stroke") hasActiveStroke = true
+                if (activeShape.name == "corners") {
+                    val radiusRes = activeShape.getAttributeResourceValue("http://schemas.android.com/apk/res/android", "radius", 0)
+                    hasSystemCornerAttr = (radiusRes == android.R.dimen.system_app_widget_background_radius)
+                }
+            }
+        }
+        activeShape.close()
+        assertFalse("Widget active background drawable must not have an outer stroke", hasActiveStroke)
+        assertTrue("SDK 34 drawable-v31 widget shape must use system_app_widget_background_radius", hasSystemCornerAttr)
+
+        // SDK 31+ widget metadata resolves previewLayout so Android 12-16 launcher shows the real 1x1 card
+        val xpp = app.resources.getXml(R.xml.wavebridge_widget_info)
+        var foundPreviewLayout = 0
+        while (xpp.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (xpp.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && xpp.name == "appwidget-provider") {
+                foundPreviewLayout = xpp.getAttributeResourceValue("http://schemas.android.com/apk/res/android", "previewLayout", 0)
+                break
+            }
+        }
+        xpp.close()
+        assertEquals(R.layout.wavebridge_widget_1x1, foundPreviewLayout)
+
+        // Shortcut helper builds immutable explicit intent, visible launcher icon & stable id
+        val shortcutInfo = com.ilya.tvstream.sender.widget.TvShortcutHelper.buildPinnedShortcutInfo(app, target)
+        assertEquals("tv_11_22_33_44_55_66", shortcutInfo.id)
+        assertEquals(R.mipmap.ic_launcher, shortcutInfo.icon?.resId)
+        assertTrue(shortcutInfo.shortLabel.toString().contains("RT-G2"))
+        val shortcutIntent = shortcutInfo.intent
+        assertEquals(StartCaptureTrampolineActivity.ACTION_PINNED_TV_SHORTCUT, shortcutIntent.action)
+        assertEquals("192.168.1.9", shortcutIntent.getStringExtra(StartCaptureTrampolineActivity.EXTRA_TARGET_HOST))
+        assertEquals("11:22:33:44:55:66", shortcutIntent.getStringExtra(StartCaptureTrampolineActivity.EXTRA_TARGET_BT_ADDR))
+
+        // Trampoline toggles active session OFF when matching TV or widget toggle pressed
+        SenderForegroundService.isStreamingGlobal = true
+        SenderForegroundService.activeReceiverNameGlobal = "RT-G2 Next"
+        try {
+            val stopCtrl = Robolectric.buildActivity(StartCaptureTrampolineActivity::class.java, shortcutIntent).create()
+            val stopAct = stopCtrl.get()
+            assertTrue(stopAct.isFinishing)
+            val startedSvc = Shadows.shadowOf(app).nextStartedService
+            assertNotNull(startedSvc)
+            assertEquals(SenderForegroundService.ACTION_RETURN_TO_PHONE, startedSvc.action)
+        } finally {
+            SenderForegroundService.isStreamingGlobal = false
+            SenderForegroundService.activeReceiverNameGlobal = null
+        }
+
+        // Trampoline toggles active session OFF even when TV handshake changed activeReceiverNameGlobal vs shortcut name
+        val hostOnlyTarget = PairedTvTarget("192.168.1.9", null, "192.168.1.9", 47820)
+        val hostShortcutIntent = com.ilya.tvstream.sender.widget.TvShortcutHelper.buildShortcutIntent(app, hostOnlyTarget)
+        SenderForegroundService.isStreamingGlobal = true
+        SenderForegroundService.activeReceiverNameGlobal = "RT-G2 Next"
+        SenderForegroundService.activeReceiverHostGlobal = "192.168.1.9"
+        try {
+            val stopCtrl = Robolectric.buildActivity(StartCaptureTrampolineActivity::class.java, hostShortcutIntent).create()
+            assertTrue(stopCtrl.get().isFinishing)
+            val startedSvc = Shadows.shadowOf(app).nextStartedService
+            assertNotNull(startedSvc)
+            assertEquals(SenderForegroundService.ACTION_RETURN_TO_PHONE, startedSvc.action)
+        } finally {
+            SenderForegroundService.isStreamingGlobal = false
+            SenderForegroundService.activeReceiverNameGlobal = null
+            SenderForegroundService.activeReceiverHostGlobal = null
+            SenderForegroundService.activeReceiverBtAddrGlobal = null
+        }
+
+        // Trampoline passes pinned TV target extras into Shizuku start intent when idle
+        app.getSharedPreferences("wavebridge_sender", Context.MODE_PRIVATE)
+            .edit()
+            .putString("capture_mode", CaptureModePreference.SHIZUKU_SILENT.name)
+            .commit()
+        val startCtrl = Robolectric.buildActivity(StartCaptureTrampolineActivity::class.java, shortcutIntent).create()
+        assertTrue(startCtrl.get().isFinishing)
+        val startSvc = Shadows.shadowOf(app).nextStartedService
+        assertNotNull(startSvc)
+        assertEquals(SenderForegroundService.ACTION_START_SHIZUKU, startSvc.action)
+        assertEquals("192.168.1.9", startSvc.getStringExtra(StartCaptureTrampolineActivity.EXTRA_TARGET_HOST))
+        assertEquals("RT-G2 Next", startSvc.getStringExtra(StartCaptureTrampolineActivity.EXTRA_TARGET_NAME))
+    }
+
+    @Test
+    fun mainActivityValidatesWaveBridgeConnectDeepLinkRejectsMalformedUriAndSkipsReplayOnRecreate() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val binderCtrl = Robolectric.buildService(SenderForegroundService::class.java).create()
+        val binderSvc = binderCtrl.get()
+        Shadows.shadowOf(app).setComponentNameAndServiceForBindService(
+            ComponentName(app, SenderForegroundService::class.java),
+            binderSvc.onBind(null)
+        )
+        Shadows.shadowOf(app).setBindServiceCallsOnServiceConnectedDirectly(true)
+
+        val validIntent = Intent(Intent.ACTION_VIEW).apply {
+            data = android.net.Uri.parse("wavebridge://connect?host=192.168.1.9&port=47820&name=RockTek%20TV")
+        }
+        val actCtrl = Robolectric.buildActivity(MainActivity::class.java, validIntent).create().start().resume()
+        try {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("192.168.1.9", binderSvc.uiState.value.manualLanIp)
+
+            // Configuration-change recreate must NOT re-apply old initial deep link over newer manual IP
+            binderSvc.setManualLanHost("192.168.1.77")
+            actCtrl.recreate()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("192.168.1.77", binderSvc.uiState.value.manualLanIp)
+
+            // onNewIntent malformed URI must fail closed and not overwrite valid target
+            val badIntent = Intent(Intent.ACTION_VIEW).apply {
+                data = android.net.Uri.parse("wavebridge://connect?host=999.999.1.1&port=70000")
+            }
+            actCtrl.newIntent(badIntent)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("192.168.1.77", binderSvc.uiState.value.manualLanIp)
+            assertTrue(ShadowToast.getTextOfLatestToast().isNotBlank())
+        } finally {
+            runCatching { actCtrl.pause().stop().destroy() }
+            runCatching { binderCtrl.destroy() }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    fun onTransportConnectedWithSavedTvProfileAndModeSwitchPreserveTvVolumeLevel() {
+        val svcController = Robolectric.buildService(SenderForegroundService::class.java).create()
+        val service = svcController.get()
+        try {
+            val transportField = SenderForegroundService::class.java.getDeclaredField("transportManager").apply { isAccessible = true }
+            val transport = transportField.get(service)
+            val activeField = transport::class.java.getDeclaredField("active").apply { isAccessible = true }
+            val activatedField = transport::class.java.getDeclaredField("sessionActivated").apply { isAccessible = true }
+            val ctrlChannelField = transport::class.java.getDeclaredField("controlChannel").apply { isAccessible = true }
+            (activeField.get(transport) as java.util.concurrent.atomic.AtomicBoolean).set(true)
+            (activatedField.get(transport) as java.util.concurrent.atomic.AtomicBoolean).set(true)
+            @Suppress("UNCHECKED_CAST")
+            val ctrlChan = ctrlChannelField.get(transport) as kotlinx.coroutines.channels.Channel<com.ilya.tvstream.shared.protocol.RawFrame>
+
+            val uiFlowField = SenderForegroundService::class.java.getDeclaredField("_uiState").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val uiFlow = uiFlowField.get(service) as kotlinx.coroutines.flow.MutableStateFlow<com.ilya.tvstream.sender.service.PhoneSenderUiState>
+            uiFlow.value = uiFlow.value.copy(
+                isStreaming = true,
+                volumePercent = 100,
+                volumeMode = TvVolumeMode.STREAM_GAIN
+            )
+            service.setManualLanHost("192.168.1.9")
+
+            // Save a per-TV profile first (simulating subsequent connect to RockTek RT-G2 Next)
+            service.onTransportConnected("LAN TCP", "RT-G2 Next", "192.168.1.9", isHandover = false)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            while (ctrlChan.tryReceive().isSuccess) { /* drain initial frames */ }
+
+            // Reconnect with savedForTv present -> any VOLUME_CONTROL sent MUST NOT apply phone's 100% level to TV
+            service.onTransportConnected("LAN TCP", "RT-G2 Next", "192.168.1.9", isHandover = false)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val reconnectVolFrames = mutableListOf<VolumeControlPayload>()
+            while (true) {
+                val frame = ctrlChan.tryReceive().getOrNull() ?: break
+                if (frame.type == com.ilya.tvstream.shared.protocol.MsgType.VOLUME_CONTROL) {
+                    reconnectVolFrames += ProtocolPayloadCodec.decodeVolumeControl(frame.payload)
+                }
+            }
+            assertTrue(reconnectVolFrames.isNotEmpty())
+            assertTrue("Reconnect must never force applyVolumeLevel=true onto TV", reconnectVolFrames.none { it.applyVolumeLevel })
+
+            // Mode switch uses applyVolumeLevel=false; explicit slider adjustment uses applyVolumeLevel=true
+            service.setVolumeMode(TvVolumeMode.SYSTEM)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val modeFrame = ctrlChan.tryReceive().getOrNull()
+            assertNotNull(modeFrame)
+            assertEquals(com.ilya.tvstream.shared.protocol.MsgType.VOLUME_CONTROL, modeFrame!!.type)
+            assertFalse(ProtocolPayloadCodec.decodeVolumeControl(modeFrame.payload).applyVolumeLevel)
+
+            service.setVolumePercent(25)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val pctFrame = ctrlChan.tryReceive().getOrNull()
+            assertNotNull(pctFrame)
+            val decodedPct = ProtocolPayloadCodec.decodeVolumeControl(pctFrame!!.payload)
+            assertTrue(decodedPct.applyVolumeLevel)
+            assertEquals(25, decodedPct.volumePercent)
+        } finally {
+            runCatching { svcController.destroy() }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    fun startCaptureTrampolineUsesEmptyTaskAffinityAndExcludeFromRecentsSoWidgetDoesNotSurfaceMainActivity() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val pm = app.packageManager
+        val mainInfo = pm.getActivityInfo(ComponentName(app, MainActivity::class.java), 0)
+        val trampolineInfo = pm.getActivityInfo(ComponentName(app, StartCaptureTrampolineActivity::class.java), 0)
+
+        assertTrue(
+            "StartCaptureTrampolineActivity must specify excludeFromRecents=true",
+            (trampolineInfo.flags and android.content.pm.ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS) != 0
+        )
+        org.junit.Assert.assertNotEquals(
+            "StartCaptureTrampolineActivity must not share taskAffinity with MainActivity",
+            mainInfo.taskAffinity,
+            trampolineInfo.taskAffinity
+        )
+        assertTrue(
+            "StartCaptureTrampolineActivity must use empty taskAffinity",
+            trampolineInfo.taskAffinity.isNullOrEmpty()
+        )
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun widgetPreApi31BaseDrawablesAvoidClippedStrokesAndInflateCleanly() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        listOf(R.drawable.bg_wavebridge_widget_idle, R.drawable.bg_wavebridge_widget_active).forEach { resId ->
+            val parser = app.resources.getXml(resId)
+            var hasStroke = false
+            var hasCorners = false
+            while (parser.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (parser.eventType == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                    if (parser.name == "stroke") hasStroke = true
+                    if (parser.name == "corners") hasCorners = true
+                }
+            }
+            parser.close()
+            assertFalse("Pre-v31 widget background must not include clipped <stroke>", hasStroke)
+            assertTrue("Pre-v31 widget background must declare <corners>", hasCorners)
+        }
+        val rv = com.ilya.tvstream.sender.widget.WaveBridgeWidgetProvider.buildWidgetRemoteViews(
+            context = app,
+            isStreaming = true,
+            tvName = "RT-G2 Next"
+        )
+        val root = rv.apply(app, android.widget.FrameLayout(app))
+        val bg = root.findViewById<android.view.View>(android.R.id.background)
+        assertNotNull(bg)
+        assertNotNull(bg.background)
+        assertEquals("RT-G2 Next", root.findViewById<android.widget.TextView>(R.id.widget_label).text.toString())
     }
 }

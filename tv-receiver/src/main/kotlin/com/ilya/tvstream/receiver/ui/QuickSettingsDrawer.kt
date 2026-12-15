@@ -19,24 +19,34 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.ilya.tvstream.receiver.R
+import com.ilya.tvstream.receiver.service.LyricsFontSize
 import com.ilya.tvstream.shared.protocol.AudioQualityPolicy
 import com.ilya.tvstream.receiver.service.TvReceiverUiState
 import com.ilya.tvstream.shared.protocol.EqPreset
 import com.ilya.tvstream.shared.protocol.LatencyProfile
+import com.ilya.tvstream.shared.protocol.StereoBalancePolicy
 import com.ilya.tvstream.shared.protocol.TvVolumeMode
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * In-tree focus-trapped Bottom Drawer navigable strictly with Android TV D-pad + Back.
@@ -60,23 +70,41 @@ fun QuickSettingsDrawer(
     onSelectVolumeMode: (TvVolumeMode) -> Unit = {},
     onAdjustVolume: (Int) -> Unit = {},
     onToggleVolumeMute: () -> Unit = {},
-    onReturnAudioToPhone: () -> Unit = {}
+    onReturnAudioToPhone: () -> Unit = {},
+    onSelectCustomEq: () -> Unit = {},
+    onCycleLyricsFontSize: () -> Unit = {},
+    onForgetTrustedPhones: () -> Unit = {},
+    onToggleMono: (Boolean) -> Unit = {},
+    onStepBalance: (Float, Boolean) -> Unit = { _, _ -> },
+    onToggleAutoLeveler: (Boolean) -> Unit = {},
+    otaUpdateAvailableTag: String? = null,
+    onOpenOtaDialog: () -> Unit = {}
 ) {
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(backEnabled) {
-        if (backEnabled) {
+    val cancelForgetFocus = remember { FocusRequester() }
+    var confirmingForget by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(backEnabled, confirmingForget) {
+        if (backEnabled && !confirmingForget) {
             runCatching { firstFocus.requestFocus() }
+        } else if (confirmingForget) {
+            runCatching { cancelForgetFocus.requestFocus() }
         }
     }
 
     val onLabel = stringResource(R.string.tv_toggle_on)
     val offLabel = stringResource(R.string.tv_toggle_off)
     val selectedRate = AudioQualityPolicy.normalizeBitrateSelection(state.bitrateKbps)
+    val lyricsSizeLabel = when (state.lyricsFontSize) {
+        LyricsFontSize.COMPACT -> stringResource(R.string.tv_lyrics_size_compact)
+        LyricsFontSize.NORMAL -> stringResource(R.string.tv_lyrics_size_normal)
+        LyricsFontSize.LARGE -> stringResource(R.string.tv_lyrics_size_large)
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .overlayBackModifier(enabled = backEnabled, onDismiss = onClose)
+            .overlayBackModifier(enabled = backEnabled && !confirmingForget, onDismiss = onClose)
             .background(Color.Black.copy(alpha = 0.72f))
             .padding(horizontal = 36.dp, vertical = 14.dp),
         contentAlignment = Alignment.BottomCenter
@@ -84,11 +112,13 @@ fun QuickSettingsDrawer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .focusProperties { canFocus = !confirmingForget }
                 .focusGroup()
+                .testTag("tv_quick_settings_drawer")
                 .clip(RoundedCornerShape(24.dp))
                 .background(Color(0xFF171A1E))
                 .border(1.dp, Color(0xFF2B313A), RoundedCornerShape(24.dp))
-                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .padding(horizontal = 18.dp, vertical = 12.dp)
         ) {
             ProvideTextStyle(TvThemeTokens.Typography.labelLarge) {
                 Row(
@@ -100,8 +130,26 @@ fun QuickSettingsDrawer(
                         text = stringResource(R.string.tv_drawer_title),
                         color = Color(0xFFEDEFEA),
                         style = TvThemeTokens.Typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = 8.dp)
                     )
+                    ExpressiveFocusButton(
+                        onClick = onOpenOtaDialog,
+                        isPrimary = otaUpdateAvailableTag != null,
+                        accent = palette.accent,
+                        onAccent = palette.onAccent,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.testTag("tv_drawer_ota_button")
+                    ) {
+                        Text(
+                            text = otaUpdateAvailableTag?.let {
+                                stringResource(R.string.tv_ota_badge_available, it)
+                            } ?: stringResource(R.string.tv_ota_check_button),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                     if (state.isConnected) {
                         ExpressiveFocusButton(
                             onClick = {
@@ -113,7 +161,15 @@ fun QuickSettingsDrawer(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
                             modifier = Modifier.testTag("tv_drawer_return_audio")
                         ) {
-                            Text(stringResource(R.string.tv_drawer_return_audio), maxLines = 1, softWrap = false)
+                            val sourceUi = remember(state.connectedSourcePlatform) {
+                                TvSourceDeviceUi.resolve(state.connectedSourcePlatform)
+                            }
+                            Text(
+                                text = stringResource(sourceUi.drawerReturnAudioRes),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                     ExpressiveFocusButton(
@@ -126,7 +182,7 @@ fun QuickSettingsDrawer(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -134,17 +190,42 @@ fun QuickSettingsDrawer(
                 ) {
                     // Col 1: EQ & Night Mode
                     DrawerColumn(stringResource(R.string.tv_drawer_section_eq), palette.accent, Modifier.weight(0.76f)) {
-                        DrawerChoice(stringResource(R.string.tv_eq_original), state.eqPreset == EqPreset.ORIGINAL, palette, Modifier.focusRequester(firstFocus)) {
+                        DrawerChoice(
+                            stringResource(R.string.tv_eq_original),
+                            !state.customEqEnabled && state.eqPreset == EqPreset.ORIGINAL,
+                            palette,
+                            Modifier.focusRequester(firstFocus)
+                        ) {
                             onSelectEq(EqPreset.ORIGINAL)
                         }
-                        DrawerChoice(stringResource(R.string.tv_eq_warm_bass), state.eqPreset == EqPreset.WARM_BASS, palette) {
+                        DrawerChoice(
+                            stringResource(R.string.tv_eq_warm_bass),
+                            !state.customEqEnabled && state.eqPreset == EqPreset.WARM_BASS,
+                            palette
+                        ) {
                             onSelectEq(EqPreset.WARM_BASS)
                         }
-                        DrawerChoice(stringResource(R.string.tv_eq_voice), state.eqPreset == EqPreset.CLEAR_SPEECH, palette) {
+                        DrawerChoice(
+                            stringResource(R.string.tv_eq_voice),
+                            !state.customEqEnabled && state.eqPreset == EqPreset.CLEAR_SPEECH,
+                            palette
+                        ) {
                             onSelectEq(EqPreset.CLEAR_SPEECH)
                         }
-                        DrawerChoice(stringResource(R.string.tv_eq_night), state.eqPreset == EqPreset.NIGHT_EQ, palette) {
+                        DrawerChoice(
+                            stringResource(R.string.tv_eq_night),
+                            !state.customEqEnabled && state.eqPreset == EqPreset.NIGHT_EQ,
+                            palette
+                        ) {
                             onSelectEq(EqPreset.NIGHT_EQ)
+                        }
+                        DrawerChoice(
+                            label = stringResource(R.string.tv_eq_custom),
+                            selected = state.customEqEnabled,
+                            palette = palette,
+                            modifier = Modifier.testTag("tv_drawer_eq_custom")
+                        ) {
+                            onSelectCustomEq()
                         }
                         DrawerChoice(
                             stringResource(R.string.tv_drawer_night_drc, if (state.nightModeDrcEnabled) onLabel else offLabel),
@@ -213,6 +294,31 @@ fun QuickSettingsDrawer(
                         ) {
                             onTogglePureOled()
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            DrawerChoice(
+                                label = stringResource(R.string.tv_drawer_mono, if (state.monoEnabled) onLabel else offLabel),
+                                selected = state.monoEnabled,
+                                palette = palette,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tv_drawer_mono")
+                            ) {
+                                onToggleMono(!state.monoEnabled)
+                            }
+                            DrawerChoice(
+                                label = stringResource(R.string.tv_drawer_auto_leveler, if (state.autoLevelerEnabled) onLabel else offLabel),
+                                selected = state.autoLevelerEnabled,
+                                palette = palette,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tv_drawer_auto_leveler")
+                            ) {
+                                onToggleAutoLeveler(!state.autoLevelerEnabled)
+                            }
+                        }
                     }
 
                     // Col 3: Auto-OLED, Sleep Timer & Manual Ambient Clock
@@ -266,6 +372,22 @@ fun QuickSettingsDrawer(
                         DrawerChoice(stringResource(R.string.tv_drawer_oled_now), false, palette) {
                             onClose()
                             onEnableAmbient()
+                        }
+                        DrawerChoice(
+                            label = stringResource(R.string.tv_drawer_lyrics_size, lyricsSizeLabel),
+                            selected = state.lyricsFontSize != LyricsFontSize.NORMAL,
+                            palette = palette,
+                            modifier = Modifier.testTag("tv_drawer_lyrics_size")
+                        ) {
+                            onCycleLyricsFontSize()
+                        }
+                        DrawerChoice(
+                            label = stringResource(R.string.tv_drawer_forget_phones),
+                            selected = false,
+                            palette = palette,
+                            modifier = Modifier.testTag("tv_drawer_forget_phones")
+                        ) {
+                            confirmingForget = true
                         }
                     }
 
@@ -351,6 +473,53 @@ fun QuickSettingsDrawer(
                             ) {
                                 onToggleVolumeMute()
                             }
+                            val bal = StereoBalancePolicy.clamp(state.balance)
+                            val balPct = (abs(bal) * 100f).roundToInt()
+                            val balLabel = when {
+                                abs(bal) < 0.01f -> stringResource(R.string.tv_drawer_balance_center)
+                                bal < 0f -> stringResource(R.string.tv_drawer_balance_left, balPct)
+                                else -> stringResource(R.string.tv_drawer_balance_right, balPct)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ExpressiveFocusButton(
+                                    onClick = { onStepBalance(-StereoBalancePolicy.STEP_BALANCE, false) },
+                                    cornerRadius = 10.dp,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                    modifier = Modifier.testTag("tv_drawer_balance_left")
+                                ) {
+                                    Text("L", maxLines = 1, softWrap = false)
+                                }
+                                ExpressiveFocusButton(
+                                    onClick = { onStepBalance(0f, true) },
+                                    isPrimary = abs(bal) >= 0.01f,
+                                    accent = palette.accent,
+                                    onAccent = palette.onAccent,
+                                    cornerRadius = 10.dp,
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("tv_drawer_balance_reset")
+                                ) {
+                                    Text(
+                                        text = balLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                                    )
+                                }
+                                ExpressiveFocusButton(
+                                    onClick = { onStepBalance(StereoBalancePolicy.STEP_BALANCE, false) },
+                                    cornerRadius = 10.dp,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                                    modifier = Modifier.testTag("tv_drawer_balance_right")
+                                ) {
+                                    Text("R", maxLines = 1, softWrap = false)
+                                }
+                            }
                             if (state.systemVolumeFixed && state.volumeMode == TvVolumeMode.SYSTEM) {
                                 Text(
                                     text = stringResource(R.string.tv_drawer_volume_fixed_badge),
@@ -370,12 +539,75 @@ fun QuickSettingsDrawer(
                         ) {
                             DiagLine(
                                 stringResource(R.string.tv_diag_transport),
-                                state.diagnostics.transportName.ifBlank { stringResource(R.string.tv_diag_waiting) }
+                                tvTransportDisplayLabel(state.diagnostics.transportName)
                             )
                             DiagLine(stringResource(R.string.tv_diag_buffer), "${state.diagnostics.jitterBufferMs} / ${state.diagnostics.targetBufferMs} ms")
                             DiagLine(stringResource(R.string.tv_diag_drops), "${state.diagnostics.lateDrops} / ${state.diagnostics.concealedFrames}")
                             DiagLine(stringResource(R.string.tv_diag_underruns), "${state.diagnostics.underruns} / ${state.diagnostics.driftAdjustments}")
                             DiagLine(stringResource(R.string.tv_diag_rtt), "${state.diagnostics.rttMs} ms")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (confirmingForget) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .overlayBackModifier(enabled = true) { confirmingForget = false }
+                    .background(Color.Black.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.55f)
+                        .focusGroup()
+                        .testTag("tv_drawer_forget_dialog")
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF1A1D21))
+                        .border(1.5.dp, palette.accent, RoundedCornerShape(20.dp))
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.tv_drawer_forget_confirm_title),
+                        color = Color(0xFFEDEFEA),
+                        style = TvThemeTokens.Typography.titleLarge
+                    )
+                    Text(
+                        text = stringResource(R.string.tv_drawer_forget_confirm_body),
+                        color = Color(0xFF9AA2AB),
+                        style = TvThemeTokens.Typography.labelLarge
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ExpressiveFocusButton(
+                            onClick = { confirmingForget = false },
+                            isPrimary = true,
+                            accent = palette.accent,
+                            onAccent = palette.onAccent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(cancelForgetFocus)
+                                .testTag("tv_drawer_forget_cancel")
+                        ) {
+                            Text(stringResource(R.string.tv_action_cancel), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        ExpressiveFocusButton(
+                            onClick = {
+                                confirmingForget = false
+                                onForgetTrustedPhones()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tv_drawer_forget_confirm")
+                        ) {
+                            Text(
+                                stringResource(R.string.tv_action_forget),
+                                color = Color(0xFFF87171),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -454,6 +686,56 @@ private fun DiagLine(k: String, v: String) {
             overflow = TextOverflow.Ellipsis,
             style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
             modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Preview(name = "QuickSettingsDrawer DE", widthDp = 960, heightDp = 540, locale = "de", showBackground = true)
+@Composable
+private fun QuickSettingsDrawerGermanPreview() {
+    WaveBridgeTvTheme {
+        QuickSettingsDrawer(
+            state = TvReceiverUiState(
+                isConnected = true,
+                connectedDeviceName = "Pixel 9 Pro",
+                customEqEnabled = true
+            ),
+            palette = TvExpressivePalette.Default,
+            onSelectEq = {},
+            onSelectLatency = {},
+            onToggleNightDrc = {},
+            onToggleLoudness = {},
+            onTogglePureOled = {},
+            onToggleToslinkKeepAlive = {},
+            onSetSleepTimer = {},
+            onEnableAmbient = {},
+            otaUpdateAvailableTag = "v1.2.0",
+            onClose = {}
+        )
+    }
+}
+
+@Preview(name = "QuickSettingsDrawer pt-BR", widthDp = 960, heightDp = 540, locale = "pt-rBR", showBackground = true)
+@Composable
+private fun QuickSettingsDrawerPtBrPreview() {
+    WaveBridgeTvTheme {
+        QuickSettingsDrawer(
+            state = TvReceiverUiState(
+                isConnected = true,
+                connectedDeviceName = "Pixel 9 Pro",
+                customEqEnabled = true
+            ),
+            palette = TvExpressivePalette.Default,
+            onSelectEq = {},
+            onSelectLatency = {},
+            onToggleNightDrc = {},
+            onToggleLoudness = {},
+            onTogglePureOled = {},
+            onToggleToslinkKeepAlive = {},
+            onSetSleepTimer = {},
+            onEnableAmbient = {},
+            otaUpdateAvailableTag = "v1.2.0",
+            onClose = {}
         )
     }
 }

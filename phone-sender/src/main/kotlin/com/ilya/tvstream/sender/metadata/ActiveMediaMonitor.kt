@@ -46,6 +46,11 @@ data class MediaCommandTarget(
     val playbackState: PlaybackState?
 )
 
+data class ActiveMediaAppInfo(
+    val packageName: String,
+    val isPlaying: Boolean
+)
+
 fun interface MediaCommandFallback {
     suspend fun dispatch(target: MediaCommandTarget, command: RemoteCommandPayload): Boolean
 }
@@ -165,6 +170,20 @@ class ActiveMediaMonitor(
 
     fun isPermissionGranted(): Boolean =
         NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+
+    fun activeMediaPackagesSnapshot(): List<ActiveMediaAppInfo> = synchronized(sessionLock) {
+        val perPackage = LinkedHashMap<String, Boolean>()
+        for (rec in controllerRecords.values) {
+            val pkg = runCatching { rec.controller.packageName }.getOrNull()?.trim().orEmpty()
+            if (pkg.isEmpty()) continue
+            val st = rec.latestState?.state
+            val isPlaying = st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+            perPackage[pkg] = (perPackage[pkg] == true) || isPlaying
+        }
+        perPackage.entries
+            .map { ActiveMediaAppInfo(packageName = it.key, isPlaying = it.value) }
+            .sortedWith(compareByDescending<ActiveMediaAppInfo> { it.isPlaying }.thenBy { it.packageName })
+    }
 
     fun start() {
         if (listening || !isPermissionGranted()) return

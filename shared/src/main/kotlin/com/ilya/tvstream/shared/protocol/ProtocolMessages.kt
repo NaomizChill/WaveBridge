@@ -1,9 +1,8 @@
 package com.ilya.tvstream.shared.protocol
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.serialization.Serializable
@@ -17,13 +16,27 @@ data class AudioFramePacket(
     val payload: ByteArray
 ) {
     fun toByteArray(): ByteArray {
-        val buf = ByteBuffer.allocate(HEADER_SIZE + payload.size).order(ByteOrder.BIG_ENDIAN)
-        buf.putInt((seq and 0xFFFF_FFFFL).toInt())
-        buf.putLong(captureTimestampUs)
-        buf.putShort(durationMs.toShort())
-        buf.put(flags.toByte())
-        buf.put(payload)
-        return buf.array()
+        val out = ByteArray(HEADER_SIZE + payload.size)
+        val seqInt = (seq and 0xFFFF_FFFFL).toInt()
+        out[0] = ((seqInt ushr 24) and 0xFF).toByte()
+        out[1] = ((seqInt ushr 16) and 0xFF).toByte()
+        out[2] = ((seqInt ushr 8) and 0xFF).toByte()
+        out[3] = (seqInt and 0xFF).toByte()
+        out[4] = ((captureTimestampUs ushr 56) and 0xFF).toByte()
+        out[5] = ((captureTimestampUs ushr 48) and 0xFF).toByte()
+        out[6] = ((captureTimestampUs ushr 40) and 0xFF).toByte()
+        out[7] = ((captureTimestampUs ushr 32) and 0xFF).toByte()
+        out[8] = ((captureTimestampUs ushr 24) and 0xFF).toByte()
+        out[9] = ((captureTimestampUs ushr 16) and 0xFF).toByte()
+        out[10] = ((captureTimestampUs ushr 8) and 0xFF).toByte()
+        out[11] = (captureTimestampUs and 0xFF).toByte()
+        out[12] = ((durationMs ushr 8) and 0xFF).toByte()
+        out[13] = (durationMs and 0xFF).toByte()
+        out[14] = (flags and 0xFF).toByte()
+        if (payload.isNotEmpty()) {
+            payload.copyInto(out, destinationOffset = HEADER_SIZE)
+        }
+        return out
     }
 
     override fun equals(other: Any?): Boolean {
@@ -47,18 +60,33 @@ data class AudioFramePacket(
 
     companion object {
         const val HEADER_SIZE: Int = 15
+        private val EMPTY_AUDIO_PAYLOAD = ByteArray(0)
 
-        fun fromByteArray(bytes: ByteArray): AudioFramePacket {
-            if (bytes.size < HEADER_SIZE) {
-                throw ProtocolException("AudioFramePacket too short: ${bytes.size} bytes")
+        fun fromByteArray(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size): AudioFramePacket {
+            if (offset < 0 || length < HEADER_SIZE || offset + length > bytes.size) {
+                throw ProtocolException("AudioFramePacket too short: $length bytes")
             }
-            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-            val seq = buf.int.toLong() and 0xFFFF_FFFFL
-            val timestampUs = buf.long
-            val durationMs = buf.short.toInt() and 0xFFFF
-            val flags = buf.get().toInt() and 0xFF
-            val payload = ByteArray(bytes.size - HEADER_SIZE)
-            buf.get(payload)
+            val seq = ((bytes[offset].toLong() and 0xFF) shl 24) or
+                ((bytes[offset + 1].toLong() and 0xFF) shl 16) or
+                ((bytes[offset + 2].toLong() and 0xFF) shl 8) or
+                (bytes[offset + 3].toLong() and 0xFF)
+            val timestampUs = ((bytes[offset + 4].toLong() and 0xFF) shl 56) or
+                ((bytes[offset + 5].toLong() and 0xFF) shl 48) or
+                ((bytes[offset + 6].toLong() and 0xFF) shl 40) or
+                ((bytes[offset + 7].toLong() and 0xFF) shl 32) or
+                ((bytes[offset + 8].toLong() and 0xFF) shl 24) or
+                ((bytes[offset + 9].toLong() and 0xFF) shl 16) or
+                ((bytes[offset + 10].toLong() and 0xFF) shl 8) or
+                (bytes[offset + 11].toLong() and 0xFF)
+            val durationMs = ((bytes[offset + 12].toInt() and 0xFF) shl 8) or
+                (bytes[offset + 13].toInt() and 0xFF)
+            val flags = bytes[offset + 14].toInt() and 0xFF
+            val payloadLen = length - HEADER_SIZE
+            val payload = if (payloadLen == 0) {
+                EMPTY_AUDIO_PAYLOAD
+            } else {
+                bytes.copyOfRange(offset + HEADER_SIZE, offset + length)
+            }
             return AudioFramePacket(seq, timestampUs, durationMs, flags, payload)
         }
     }
@@ -104,6 +132,44 @@ data class AlbumArtPacket(
     }
 }
 
+enum class SourcePlatformKind {
+    ANDROID,
+    WINDOWS,
+    STEAMOS,
+    LINUX,
+    MACOS,
+    UNKNOWN
+}
+
+object SourcePlatform {
+    const val ANDROID: String = "ANDROID"
+    const val WINDOWS: String = "WINDOWS"
+    const val STEAMOS: String = "STEAMOS"
+    const val LINUX: String = "LINUX"
+    const val MACOS: String = "MACOS"
+    const val UNKNOWN: String = "UNKNOWN"
+
+    fun normalizeWireValue(raw: String?): String = resolveKind(raw).name
+
+    fun resolveKind(raw: String?): SourcePlatformKind = when (raw?.trim()?.uppercase(Locale.ROOT)) {
+        ANDROID -> SourcePlatformKind.ANDROID
+        WINDOWS -> SourcePlatformKind.WINDOWS
+        STEAMOS -> SourcePlatformKind.STEAMOS
+        LINUX -> SourcePlatformKind.LINUX
+        MACOS -> SourcePlatformKind.MACOS
+        else -> SourcePlatformKind.UNKNOWN
+    }
+
+    fun fallbackDeviceName(raw: String?): String = when (resolveKind(raw)) {
+        SourcePlatformKind.ANDROID -> "WaveBridge Phone"
+        SourcePlatformKind.WINDOWS,
+        SourcePlatformKind.LINUX,
+        SourcePlatformKind.MACOS -> "WaveBridge Desktop"
+        SourcePlatformKind.STEAMOS -> "WaveBridge Steam Deck"
+        SourcePlatformKind.UNKNOWN -> "WaveBridge Device"
+    }
+}
+
 @Serializable
 data class HelloPayload(
     val deviceId: String,
@@ -115,7 +181,8 @@ data class HelloPayload(
     val latencyProfile: LatencyProfile = LatencyProfile.MUSIC,
     val isHandover: Boolean = false,
     val authChallenge: String? = null,
-    val authHmac: String? = null
+    val authHmac: String? = null,
+    val sourcePlatform: String = SourcePlatform.ANDROID
 )
 
 @Serializable
@@ -165,7 +232,13 @@ data class ProfileUpdatePayload(
     val bitrateKbps: Int,
     val eqPreset: EqPreset,
     val nightModeDrcEnabled: Boolean,
-    val loudnessEnabled: Boolean
+    val loudnessEnabled: Boolean,
+    val customEqEnabled: Boolean = false,
+    val customEqBandsDb: List<Float> = emptyList(),
+    val videoSyncOffsetMs: Int = 0,
+    val monoEnabled: Boolean = false,
+    val balance: Float = 0f,
+    val autoLevelerEnabled: Boolean = false
 )
 
 @Serializable
@@ -178,7 +251,14 @@ data class HeartbeatPayload(
     val transportName: String = "",
     val activeCodec: String = "",
     val measuredRttMs: Long = -1L,
-    val audioTrackLatencyMs: Int = 0
+    val audioTrackLatencyMs: Int = 0,
+    val tvAmbientClockActive: Boolean = false,
+    val tvSleepTimerMinutes: Int = 0,
+    val tvSleepRemainingSec: Int = 0,
+    val tvSleepCommandSeq: Long = 0L,
+    val tvSleepCommandMinutes: Int? = null,
+    val tvAmbientCommandSeq: Long = 0L,
+    val tvAmbientCommandActive: Boolean? = null
 )
 
 @Serializable
@@ -216,13 +296,15 @@ data class VolumeControlPayload(
     val mode: TvVolumeMode = TvVolumeMode.STREAM_GAIN,
     val volumePercent: Int = 100,
     val muted: Boolean = false,
-    val systemVolumeFixed: Boolean = false
+    val systemVolumeFixed: Boolean = false,
+    val applyVolumeLevel: Boolean = true
 )
 
 object ProtocolPayloadCodec {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        coerceInputValues = true
     }
 
     fun encodeHello(v: HelloPayload): ByteArray = json.encodeToString(v).encodeToByteArray()

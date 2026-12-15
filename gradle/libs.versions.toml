@@ -11,6 +11,7 @@ material3 = "1.4.0"
 paletteKtx = "1.0.0"
 shizuku = "13.1.5"
 hiddenApiBypass = "6.1"
+zxing = "3.5.3"
 junit = "4.13.2"
 robolectric = "4.14.1"
 androidxTestCore = "1.6.1"
@@ -41,6 +42,7 @@ androidx-palette-ktx = { module = "androidx.palette:palette-ktx", version.ref = 
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 hiddenapibypass = { module = "org.lsposed.hiddenapibypass:hiddenapibypass", version.ref = "hiddenApiBypass" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }

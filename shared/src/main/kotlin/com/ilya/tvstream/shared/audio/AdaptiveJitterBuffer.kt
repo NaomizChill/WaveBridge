@@ -2,6 +2,7 @@ package com.ilya.tvstream.shared.audio
 
 import com.ilya.tvstream.shared.protocol.AudioFrameFlags
 import com.ilya.tvstream.shared.protocol.LatencyProfile
+import com.ilya.tvstream.shared.protocol.VideoSyncPolicy
 import java.util.TreeMap
 import kotlin.math.max
 import kotlin.math.min
@@ -41,6 +42,7 @@ class AdaptiveJitterBuffer(
 
     private var profile: LatencyProfile = LatencyProfile.MUSIC
     private var isLanTransport: Boolean = false
+    private var videoSyncOffsetMs: Int = 0
     private var baseTargetMs: Int = 160
     private var maxTargetMs: Int = 240
     private var decayWindowMs: Long = 20_000L
@@ -74,23 +76,21 @@ class AdaptiveJitterBuffer(
     private val pcmPool = ArrayDeque<ShortArray>(MAX_POOL_SIZE)
 
     @Synchronized
-    fun configure(profile: LatencyProfile, isLanTransport: Boolean) {
+    fun configure(profile: LatencyProfile, isLanTransport: Boolean, videoSyncOffsetMs: Int = 0) {
         this.profile = profile
         this.isLanTransport = isLanTransport
+        this.videoSyncOffsetMs = VideoSyncPolicy.clampOffsetMs(videoSyncOffsetMs)
         when (profile) {
             LatencyProfile.MUSIC -> {
                 baseTargetMs = 160
-                maxTargetMs = 240
-                decayWindowMs = 20_000L
+                maxTargetMs = 380
+                decayWindowMs = 75_000L
             }
             LatencyProfile.VIDEO -> {
-                if (isLanTransport) {
-                    baseTargetMs = 40
-                    maxTargetMs = 90
-                } else {
-                    baseTargetMs = 60
-                    maxTargetMs = 120
-                }
+                baseTargetMs = VideoSyncPolicy.effectiveVideoTargetMs(isLanTransport, this.videoSyncOffsetMs)
+                val defaultMax = if (isLanTransport) 90 else 120
+                val burstHeadroom = if (isLanTransport) 50 else 60
+                maxTargetMs = max(defaultMax, baseTargetMs + burstHeadroom)
                 decayWindowMs = 15_000L
             }
         }
@@ -100,6 +100,11 @@ class AdaptiveJitterBuffer(
         isDriftTrimming = false
         lowFillElapsedMs = 0L
         driftCooldownRemainingMs = 0L
+    }
+
+    @Synchronized
+    fun updateVideoSyncOffset(offsetMs: Int) {
+        configure(profile, isLanTransport, offsetMs)
     }
 
     @Synchronized
@@ -128,9 +133,16 @@ class AdaptiveJitterBuffer(
     }
 
     @Synchronized
-    fun pushDecodedFrame(seq: Long, pcm: ShortArray, durationMs: Int, flags: Int) {
+    fun pushDecodedFrame(
+        seq: Long,
+        pcm: ShortArray,
+        durationMs: Int,
+        flags: Int,
+        sampleCount: Int = pcm.size
+    ) {
+        val validCount = sampleCount.coerceIn(0, pcm.size)
         val clampedDur = durationMs.coerceIn(1, 60)
-        val isSilenceFrame = (flags and AudioFrameFlags.SILENCE_DTX) != 0 || pcm.isEmpty()
+        val isSilenceFrame = (flags and AudioFrameFlags.SILENCE_DTX) != 0 || validCount == 0
 
         if (!isSilenceFrame && inSilenceDtxMode) {
             // Transitioning out of DTX silence: discard stale queued silence & prime quickly from active audio
@@ -165,10 +177,10 @@ class AdaptiveJitterBuffer(
         if (queue.containsKey(seq)) {
             return
         }
-        val storedPcm = if (pcm.isEmpty()) {
+        val storedPcm = if (validCount == 0) {
             EMPTY_SHORTS
         } else {
-            borrowPcm(pcm.size).also { pcm.copyInto(it) }
+            borrowPcm(validCount).also { pcm.copyInto(it, startIndex = 0, endIndex = validCount) }
         }
         queue[seq] = BufferedFrame(seq, storedPcm, clampedDur, flags)
         bufferedDurationMs += clampedDur
@@ -276,7 +288,7 @@ class AdaptiveJitterBuffer(
 
             // Sustained crystal clock skew compensation with hysteresis and rate-limited cooldown.
             // Never drops consecutive frames; exits trimming while preserving safety headroom above targetMs.
-            val trimTriggerThresholdMs = targetMs + max(60, frame.durationMs * 3)
+            val trimTriggerThresholdMs = targetMs + max(120, frame.durationMs * 6)
             val trimStopThresholdMs = targetMs + max(20, frame.durationMs)
             val lowFillThresholdMs = max(0, targetMs - frame.durationMs * 2)
 
@@ -382,6 +394,7 @@ class AdaptiveJitterBuffer(
         maybeEmitDiagEvent("starvationReprime")
         needsFadeIn = true
         primed = false
+        resumePrimeThresholdMs = min(targetMs, FAST_RESUME_PRIME_MS)
         return null
     }
 
@@ -540,8 +553,8 @@ class AdaptiveJitterBuffer(
         private const val FAST_RESUME_PRIME_MS = 40
         private const val HARD_QUEUE_CAP_MULTIPLIER = 3
         private const val MIN_HARD_QUEUE_CAP_MS = 120
-        private const val DRIFT_TRIGGER_WINDOW_MS = 3_000L
-        private const val DRIFT_COOLDOWN_MS = 600L
+        private const val DRIFT_TRIGGER_WINDOW_MS = 24_000L
+        private const val DRIFT_COOLDOWN_MS = 2_400L
         private const val MAX_EMPTY_GRACE_MISSES = 3
         private const val MAX_POOL_SIZE = 24
         private const val DIAG_LOG_THROTTLE_MS = 2_500L

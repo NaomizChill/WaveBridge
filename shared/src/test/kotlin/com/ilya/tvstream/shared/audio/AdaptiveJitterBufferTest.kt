@@ -290,13 +290,20 @@ class AdaptiveJitterBufferTest {
         buf.pollFrame() // 40ms left
         buf.pollFrame() // 20ms left
 
-        // Keep fill sitting at 20ms (1 frame) for >3s -> slow-sender stretch inserts hold frame safely
+        // Keep fill sitting at 20ms (1 frame): must NOT falsely fire in 3.4s burst window,
+        // and DOES trigger cleanly once sustained > 24s drift threshold
         repeat(170) {
             buf.pushDecodedFrame(seq++, filledFrame(960, 500), 20, 0)
             buf.pollFrame()
         }
+        assertEquals("Short 3.4s low-fill dip must not trigger crystal drift", 0L, buf.stats().driftAdjustments)
+
+        repeat(1_100) {
+            buf.pushDecodedFrame(seq++, filledFrame(960, 500), 20, 0)
+            buf.pollFrame()
+        }
         val stats = buf.stats()
-        assertTrue("Expected low-fill drift stretch adjustment > 0, got ${stats.driftAdjustments}", stats.driftAdjustments > 0)
+        assertTrue("Expected low-fill drift stretch adjustment > 0 after >24s sustained drift, got ${stats.driftAdjustments}", stats.driftAdjustments > 0)
         assertEquals("Should prevent underrun via stretch", 0L, stats.underruns)
         assertTrue("Buffer fill should recover >= 40ms after stretch, got ${stats.currentFillMs}", stats.currentFillMs >= 40)
     }
@@ -332,14 +339,14 @@ class AdaptiveJitterBufferTest {
         fillBuf.pollFrame() // seq 0 -> 40ms remaining
         fillBuf.pollFrame() // seq 1 -> 20ms remaining -> lowFillElapsedMs = 20ms
 
-        // Keep fill constant at 20ms (<= 60-40) across steps 2..149, switching amplitude to 15_000 before step 150
-        repeat(147) {
+        // Keep fill constant at 20ms (<= 60-40) across steps 2..1198, switching amplitude to 15_000 before step 1199
+        repeat(1_197) {
             fillBuf.pushDecodedFrame(s2++, filledFrame(960, 1_000), 20, 0)
-            fillBuf.pollFrame() // steps 2..148 (2960ms)
+            fillBuf.pollFrame() // steps 2..1198 (23960ms)
         }
         fillBuf.pushDecodedFrame(s2++, filledFrame(960, 15_000), 20, 0)
-        fillBuf.pollFrame() // step 149 (2980ms), seq 150 (15_000) stays in queue
-        // Step 150: push 15_000 (seq 151), poll seq 150 -> lowFillElapsedMs == 3000ms -> stretches frame 15_000!
+        fillBuf.pollFrame() // step 1199 (23980ms), next seq (15_000) stays in queue
+        // Step 1200: push 15_000, poll 15_000 -> lowFillElapsedMs == 24000ms -> stretches frame 15_000!
         fillBuf.pushDecodedFrame(s2++, filledFrame(960, 15_000), 20, 0)
         val stretched = fillBuf.pollFrame()!!
         assertEquals(15_000.toShort(), stretched.last())
@@ -527,5 +534,127 @@ class AdaptiveJitterBufferTest {
         buf.pushDecodedFrame(seq++, filledFrame(960, 2_100), 20, 0)
         val resumed = buf.pollFrame()
         assertNotNull("Expected MUSIC fast-resume from DTX within 40ms instead of 160ms", resumed)
+    }
+
+    @Test
+    fun videoProfileAppliesClampedManualSyncOffsetAndEnforces20MsSafetyFloor() {
+        val buf = AdaptiveJitterBuffer()
+
+        buf.configure(LatencyProfile.VIDEO, isLanTransport = true, videoSyncOffsetMs = 0)
+        assertEquals(40, buf.stats().targetMs)
+
+        buf.configure(LatencyProfile.VIDEO, isLanTransport = true, videoSyncOffsetMs = -20)
+        assertEquals(20, buf.stats().targetMs)
+
+        buf.configure(LatencyProfile.VIDEO, isLanTransport = true, videoSyncOffsetMs = -90)
+        assertEquals(20, buf.stats().targetMs)
+
+        buf.configure(LatencyProfile.VIDEO, isLanTransport = true, videoSyncOffsetMs = 160)
+        assertEquals(200, buf.stats().targetMs)
+
+        // Verify 200ms target primes and doesn't immediately hard-cap discard frames
+        var seq = 0L
+        repeat(9) { buf.pushDecodedFrame(seq++, filledFrame(960, 500), 20, 0) }
+        assertNull("180ms < 200ms target must still prime", buf.pollFrame())
+        buf.pushDecodedFrame(seq++, filledFrame(960, 500), 20, 0)
+        assertNotNull("200ms target must prime at 10th 20ms frame", buf.pollFrame())
+
+        buf.configure(LatencyProfile.VIDEO, isLanTransport = true, videoSyncOffsetMs = 400)
+        assertEquals(200, buf.stats().targetMs)
+
+        buf.configure(LatencyProfile.VIDEO, isLanTransport = false, videoSyncOffsetMs = -20)
+        assertEquals(40, buf.stats().targetMs)
+
+        buf.configure(LatencyProfile.VIDEO, isLanTransport = false, videoSyncOffsetMs = 160)
+        assertEquals(220, buf.stats().targetMs)
+
+        // MUSIC profile must ignore manual video sync offset
+        buf.configure(LatencyProfile.MUSIC, isLanTransport = true, videoSyncOffsetMs = 160)
+        assertEquals(160, buf.stats().targetMs)
+    }
+
+    @Test
+    fun musicWiFiBurstsNeverTriggerFalseDriftAndSustainExpandedHeadroomAcrossLongDecayWindow() {
+        val buf = AdaptiveJitterBuffer().apply {
+            configure(LatencyProfile.MUSIC, isLanTransport = true) // 160ms base
+        }
+        var seq = 0L
+        repeat(8) { buf.pushDecodedFrame(seq++, filledFrame(960, 900), 20, 0) }
+        repeat(8) { assertNotNull(buf.pollFrame()) }
+
+        // Simulate repeated 8-packet (160ms) TCP bursts separated by brief gaps over 15s (750 x 20ms steps).
+        // Under old 3s window + 60ms threshold this falsely fired dozens of drift trims/repeats.
+        for (cycle in 0 until 15) {
+            repeat(8) {
+                buf.pollFrame() // brief burst pause
+            }
+            repeat(8) {
+                buf.pushDecodedFrame(seq++, filledFrame(960, 900), 20, 0)
+            }
+            repeat(42) {
+                buf.pushDecodedFrame(seq++, filledFrame(960, 900), 20, 0)
+                buf.pollFrame()
+            }
+        }
+
+        val burstStats = buf.stats()
+        assertEquals("Bursty Wi-Fi TCP traffic must not falsely trigger crystal drift", 0L, burstStats.driftAdjustments)
+        assertTrue(
+            "MUSIC target must adapt upward smoothly on repeated pauses, expanded target=${burstStats.targetMs}",
+            burstStats.targetMs in 180..400
+        )
+
+        // Drive even higher burst starvation until MUSIC ceiling reaches >= 340ms
+        while (buf.stats().targetMs < 340 && seq < 5_000L) {
+            while (buf.stats().currentFillMs > 0) {
+                buf.pollFrame()
+            }
+            repeat(4) { buf.pollFrame() }
+            repeat(buf.stats().targetMs / 20 + 2) {
+                buf.pushDecodedFrame(seq++, filledFrame(960, 900), 20, 0)
+            }
+            buf.pollFrame()
+        }
+        val peakTarget = buf.stats().targetMs
+        assertTrue("Expected MUSIC maxTargetMs >= 340ms, got $peakTarget", peakTarget >= 340)
+
+        // Clean playback for 40s (< 60s..90s decay window) must NOT collapse back down to 160ms yet
+        repeat(2_000) { // 40s of 20ms steady frames
+            buf.pushDecodedFrame(seq++, filledFrame(960, 900), 20, 0)
+            assertNotNull(buf.pollFrame())
+        }
+        assertTrue(
+            "Expected MUSIC expanded target ($peakTarget) to hold beyond 20s-40s clean playback, was ${buf.stats().targetMs}",
+            buf.stats().targetMs >= peakTarget - 20 && buf.stats().targetMs > 240
+        )
+
+        // Prolonged clean playback (>= 90s more) decays gently toward base 160ms
+        repeat(5_000) { // 100s
+            buf.pushDecodedFrame(seq++, filledFrame(960, 900), 20, 0)
+            assertNotNull(buf.pollFrame())
+        }
+        assertTrue("Expected targetMs to decay after >= 60-90s clean window, got ${buf.stats().targetMs}", buf.stats().targetMs < peakTarget)
+        assertEquals("Clean steady stream must not drift-adjust on bursts < 20s", 0L, buf.stats().driftAdjustments)
+    }
+
+    @Test
+    fun shortNetworkMicroLagRecoversViaFastResumeWithoutFull160msSilentReprime() {
+        val buf = AdaptiveJitterBuffer().apply {
+            configure(LatencyProfile.MUSIC, isLanTransport = true) // 160ms = 8x20ms
+        }
+        var seq = 0L
+        repeat(8) { buf.pushDecodedFrame(seq++, filledFrame(960, 1_500), 20, 0) }
+        repeat(8) { assertNotNull(buf.pollFrame()) }
+
+        // Simulate a single ~100ms Wi-Fi lag (5 empty polls -> crosses MAX_EMPTY_GRACE_MISSES -> starvationReprime)
+        repeat(5) { buf.pollFrame() }
+
+        // Packets begin arriving again: 1st frame alone (20ms) is below 40ms fast-resume floor,
+        // 2nd frame (40ms) MUST resume immediately instead of silently blocking for 160-200ms!
+        buf.pushDecodedFrame(seq++, filledFrame(960, 2_000), 20, 0)
+        buf.pollFrame()
+        buf.pushDecodedFrame(seq++, filledFrame(960, 2_000), 20, 0)
+        val resumed = buf.pollFrame()
+        assertNotNull("Expected micro-lag recovery within ~40ms instead of 160-200ms silent reprime", resumed)
     }
 }

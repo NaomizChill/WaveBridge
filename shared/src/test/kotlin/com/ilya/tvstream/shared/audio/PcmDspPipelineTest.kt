@@ -5,6 +5,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -203,6 +204,203 @@ class PcmDspPipelineTest {
         )
         val steadyPeak = (2_400 until out.size / 2).maxOf { abs(out[it * 2].toInt()) }
         assertTrue("Steady peak should remain in linear range below soft limiter ($steadyPeak)", steadyPeak <= 31_200)
+    }
+
+    @Test
+    fun customFiveBandEqShapesTargetFrequenciesAndPreventsClippingWithPlus12DbHeadroom() {
+        val probeFreqs = listOf(40.0, 230.0, 910.0, 3_600.0, 14_000.0)
+        probeFreqs.forEachIndexed { bandIndex, freq ->
+            val boostBands = MutableList(5) { idx -> if (idx == bandIndex) 12f else 0f }
+            val dspBoost = PcmDspPipeline().apply {
+                updateConfig(DspConfig(customEqEnabled = true, customEqBandsDb = boostBands))
+            }
+            val input = generateStereoSine(leftFreqHz = freq, rightFreqHz = freq, leftAmp = 0.25, rightAmp = 0.25)
+            val boostOut = ShortArray(input.size)
+            dspBoost.processInterleaved(input, boostOut)
+            val boostGain = channelRms(boostOut, 0) / channelRms(input, 0)
+            assertTrue("Expected +12 dB band $bandIndex at $freq Hz to clearly boost (gain=$boostGain)", boostGain > 1.35)
+
+            val cutBands = MutableList(5) { idx -> if (idx == bandIndex) -12f else 0f }
+            val dspCut = PcmDspPipeline().apply {
+                updateConfig(DspConfig(customEqEnabled = true, customEqBandsDb = cutBands))
+            }
+            val cutOut = ShortArray(input.size)
+            dspCut.processInterleaved(input, cutOut)
+            val cutGain = channelRms(cutOut, 0) / channelRms(input, 0)
+            assertTrue("Expected -12 dB band $bandIndex at $freq Hz to attenuate < 0.45 (gain=$cutGain)", cutGain < 0.45)
+        }
+
+        // Stacked hot +12 dB bass & +12 dB treble with Loudness on -3 dBFS mixed tone must never hard-clip
+        val dspHot = PcmDspPipeline().apply {
+            updateConfig(
+                DspConfig(
+                    customEqEnabled = true,
+                    customEqBandsDb = listOf(12f, 0f, 0f, 0f, 12f),
+                    loudnessEnabled = true,
+                    nightModeDrcEnabled = true
+                )
+            )
+        }
+        val frames = 9_600
+        val mixedHot = ShortArray(frames * 2)
+        for (i in 0 until frames) {
+            val t = i.toDouble() / 48_000.0
+            val s = ((0.35 * sin(2.0 * PI * 60.0 * t) + 0.35 * sin(2.0 * PI * 10_000.0 * t)) * 32767.0).toInt()
+                .coerceIn(-32768, 32767).toShort()
+            mixedHot[i * 2] = s
+            mixedHot[i * 2 + 1] = s
+        }
+        val hotOut = ShortArray(mixedHot.size)
+        dspHot.processInterleaved(mixedHot, hotOut)
+        val maxAbs = hotOut.maxOf { abs(it.toInt()) }
+        assertTrue("Hot +12dB bass/treble custom EQ must remain limited <= 32440, got $maxAbs", maxAbs <= 32_440)
+    }
+
+    @Test
+    fun customEqLiveSliderUpdatesDoNotResetBiquadStateOrIntroduceClicksAcrossZeroCrossing() {
+        val dsp = PcmDspPipeline().apply {
+            updateConfig(
+                DspConfig(
+                    customEqEnabled = true,
+                    customEqBandsDb = listOf(-4f, 2f, 0f, 0f, 0f)
+                )
+            )
+        }
+        val blockFrames = 480 // 10ms per block
+        val sweepSteps = listOf(-4.0f, -2.5f, -1.0f, 0.0f, 1.5f, 3.0f, 6.0f, 9.0f)
+        var sampleCursor = 0
+        var prevLastLeft = 0
+        var prevDiff = 0
+        var worstSpike = 0
+
+        sweepSteps.forEachIndexed { idx, gain ->
+            dsp.updateConfig(
+                DspConfig(
+                    customEqEnabled = true,
+                    customEqBandsDb = listOf(gain, 2f, 0f, 0f, 0f)
+                )
+            )
+            val blockIn = ShortArray(blockFrames * 2)
+            for (f in 0 until blockFrames) {
+                val t = (sampleCursor + f).toDouble() / 48_000.0
+                val s = (0.35 * sin(2.0 * PI * 120.0 * t) * 32767.0).toInt().toShort()
+                blockIn[f * 2] = s
+                blockIn[f * 2 + 1] = s
+            }
+            sampleCursor += blockFrames
+            val blockOut = ShortArray(blockIn.size)
+            dsp.processInterleaved(blockIn, blockOut)
+
+            if (idx > 0) {
+                val boundaryJump = abs(blockOut[0].toInt() - prevLastLeft)
+                val secondDerivative = abs(boundaryJump - prevDiff)
+                if (secondDerivative > worstSpike) worstSpike = secondDerivative
+            }
+            prevDiff = abs(blockOut[blockOut.size - 2].toInt() - blockOut[blockOut.size - 4].toInt())
+            prevLastLeft = blockOut[blockOut.size - 2].toInt()
+        }
+
+        assertTrue(
+            "Live custom EQ slider sweep (including 0 dB crossing) must not reset filter state or click (worstSpike=$worstSpike)",
+            worstSpike < 500
+        )
+    }
+
+    @Test
+    fun dspBypassRemainsBitTransparentWithDefaultMonoBalanceAndAutoLeveler() {
+        val dsp = PcmDspPipeline(sampleRateHz = 48_000)
+        dsp.updateConfig(
+            DspConfig(
+                eqPreset = EqPreset.ORIGINAL,
+                nightModeDrcEnabled = false,
+                loudnessEnabled = false,
+                monoEnabled = false,
+                balance = 0f,
+                autoLevelerEnabled = false
+            )
+        )
+        val input = ShortArray(1920) { idx -> ((idx * 173) % 24_000 - 12_000).toShort() }
+        val output = ShortArray(1920)
+        dsp.processInterleaved(input, output)
+        assertArrayEquals(input, output)
+    }
+
+    @Test
+    fun monoFoldDownSumsStereoToIdenticalBalancedChannelsWithoutClipping() {
+        val dsp = PcmDspPipeline(sampleRateHz = 48_000)
+        dsp.updateConfig(DspConfig(monoEnabled = true))
+
+        val input = ShortArray(1920)
+        for (i in 0 until 960) {
+            input[i * 2] = 20_000
+            input[i * 2 + 1] = -4_000
+        }
+        val output = ShortArray(1920)
+        dsp.processInterleaved(input, output)
+
+        for (i in 10 until 960) {
+            assertEquals("Left and right must match identically in Mono at frame $i", output[i * 2], output[i * 2 + 1])
+            assertTrue("Expected ~8000 summed center, got ${output[i * 2]}", output[i * 2] in 7_800..8_200)
+        }
+    }
+
+    @Test
+    fun stereoBalancePansLeftRightAndClampsExtremesSafely() {
+        val dsp = PcmDspPipeline(sampleRateHz = 48_000)
+        val input = ShortArray(1920)
+        for (i in 0 until 960) {
+            input[i * 2] = 16_000
+            input[i * 2 + 1] = 16_000
+        }
+
+        // Pan hard right (+1.0f -> L silent, R full)
+        dsp.updateConfig(DspConfig(balance = 2.5f)) // clamps to +1.0f
+        val outRight = ShortArray(1920)
+        dsp.processInterleaved(input, outRight)
+        assertTrue("Hard right pan must silence left channel", abs(outRight[200].toInt()) <= 1)
+        assertTrue("Hard right pan keeps right channel intact", outRight[201] > 15_500)
+
+        // Pan 50% left (-0.5f -> L full, R ~8000)
+        dsp.updateConfig(DspConfig(balance = -0.5f))
+        val outHalfLeft = ShortArray(1920)
+        dsp.processInterleaved(input, outHalfLeft)
+        assertTrue(outHalfLeft[400] > 15_500)
+        assertTrue("50% left pan must halve right channel, got ${outHalfLeft[401]}", outHalfLeft[401] in 7_700..8_300)
+    }
+
+    @Test
+    fun autoLevelerRaisesQuietAudioTamesLoudPeaksAndHoldsThroughPausesWithoutPumping() {
+        val dsp = PcmDspPipeline(sampleRateHz = 48_000)
+        dsp.updateConfig(DspConfig(autoLevelerEnabled = true))
+
+        // 1) Feed quiet -26 dBFS sine (~1638 peak) for ~2.5s -> should boost smoothly
+        val quietIn = ShortArray(1920)
+        for (i in 0 until 960) {
+            val s = (0.05 * sin(2.0 * PI * 440.0 * i / 48_000.0) * 32767.0).toInt().toShort()
+            quietIn[i * 2] = s
+            quietIn[i * 2 + 1] = s
+        }
+        val blockOut = ShortArray(1920)
+        repeat(125) { dsp.processInterleaved(quietIn, blockOut) }
+        val quietBoostedPeak = blockOut.maxOf { abs(it.toInt()) }
+        assertTrue("Auto-leveler should boost quiet -26 dBFS input > 2600 peak, got $quietBoostedPeak", quietBoostedPeak > 2_600)
+
+        // 2) Short 400ms quiet pause (-46 dBFS noise floor) must NOT pump gain upward wildly
+        val pauseNoise = ShortArray(1920) { 60 }
+        repeat(20) { dsp.processInterleaved(pauseNoise, blockOut) }
+        val pausePeakAfter = blockOut.maxOf { abs(it.toInt()) }
+        assertTrue("Pause noise gate must avoid pumping hiss, peak=$pausePeakAfter", pausePeakAfter < 160)
+
+        // 3) Loud -2 dBFS burst (~26000 peak) settles downward below unsafe clipping without abrupt pump
+        val loudIn = ShortArray(1920)
+        for (i in 0 until 960) {
+            val s = (0.80 * sin(2.0 * PI * 440.0 * i / 48_000.0) * 32767.0).toInt().toShort()
+            loudIn[i * 2] = s
+            loudIn[i * 2 + 1] = s
+        }
+        repeat(45) { dsp.processInterleaved(loudIn, blockOut) }
+        val leveledLoudPeak = blockOut.maxOf { abs(it.toInt()) }
+        assertTrue("Auto-leveler should attenuate loud sustained -2 dBFS peak < 19000, got $leveledLoudPeak", leveledLoudPeak < 19_000)
     }
 
     private fun dftMagnitude(

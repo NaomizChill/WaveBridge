@@ -58,16 +58,21 @@ class AudioCaptureController(
     private var captureThread: Thread? = null
 
     @SuppressLint("MissingPermission")
-    fun startMediaProjectionCapture(projection: MediaProjection) {
+    fun startMediaProjectionCapture(
+        projection: MediaProjection,
+        appFilter: ResolvedAudioAppFilter = ResolvedAudioAppFilter.AllMedia
+    ) {
         stop()
         isShizukuCapture = false
+        if (appFilter is ResolvedAudioAppFilter.InvalidEmptySelection) {
+            onCaptureError(
+                appContext?.getString(R.string.phone_app_filter_empty_error)
+                    ?: "Select at least one installed app for Per-App audio capture"
+            )
+            return
+        }
         val record = try {
-            val config = AudioPlaybackCaptureConfiguration.Builder(projection)
-                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                .build()
+            val config = buildPlaybackCaptureConfiguration(projection, appFilter)
 
             val rawMinBuf = AudioRecord.getMinBufferSize(
                 sampleRateHz,
@@ -387,6 +392,25 @@ class AudioCaptureController(
         return out
     }
 
+    internal fun buildPlaybackCaptureConfiguration(
+        projection: MediaProjection,
+        appFilter: ResolvedAudioAppFilter
+    ): AudioPlaybackCaptureConfiguration {
+        val builder = AudioPlaybackCaptureConfiguration.Builder(projection)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+        val (includeUids, excludeUids) = computeMediaProjectionFilterPlan(appFilter)
+        for (uid in includeUids) {
+            builder.addMatchingUid(uid)
+        }
+        for (uid in excludeUids) {
+            builder.excludeUid(uid)
+        }
+        return builder.build()
+    }
+
     companion object {
         const val DIALOGUE_SILENCE_THRESHOLD_RMS = 12.0
         const val DIALOGUE_DTX_HOLDOVER_MS = 1_800L
@@ -395,5 +419,20 @@ class AudioCaptureController(
         private const val MAX_POOLED_PCM_BUFFERS = 16
         private val EMPTY_SHORTS = ShortArray(0)
         private val EMPTY_BYTES = ByteArray(0)
+
+        internal fun computeMediaProjectionFilterPlan(appFilter: ResolvedAudioAppFilter): Pair<IntArray, IntArray> =
+            when (appFilter) {
+                is ResolvedAudioAppFilter.AllMedia -> IntArray(0) to IntArray(0)
+                is ResolvedAudioAppFilter.IncludeUids -> {
+                    val distinct = appFilter.uids.filter { it > 0 }.distinct().toIntArray()
+                    require(distinct.isNotEmpty()) { "IncludeUids requires at least one valid UID" }
+                    distinct to IntArray(0)
+                }
+                is ResolvedAudioAppFilter.ExcludeUids -> {
+                    val distinct = appFilter.uids.filter { it > 0 }.distinct().toIntArray()
+                    IntArray(0) to distinct
+                }
+                is ResolvedAudioAppFilter.InvalidEmptySelection -> IntArray(0) to IntArray(0)
+            }
     }
 }

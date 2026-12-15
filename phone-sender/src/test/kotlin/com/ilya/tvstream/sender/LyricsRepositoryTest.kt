@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.ilya.tvstream.sender.lyrics.HttpResponse
 import com.ilya.tvstream.sender.lyrics.LrclibClient
 import com.ilya.tvstream.sender.lyrics.LrclibFetchResult
+import com.ilya.tvstream.sender.lyrics.LrclibSearchResult
 import com.ilya.tvstream.sender.lyrics.LyricsMetadataExtractor
 import com.ilya.tvstream.sender.lyrics.LyricsRepository
 import com.ilya.tvstream.shared.lyrics.LrcParser
@@ -15,6 +16,7 @@ import com.ilya.tvstream.shared.protocol.LyricsStatus
 import com.ilya.tvstream.shared.protocol.NowPlayingPayload
 import java.io.File
 import java.io.IOException
+import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -27,6 +29,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -393,6 +396,118 @@ class LyricsRepositoryTest {
         } finally {
             ioExecutor.shutdownNow()
             tempDir.deleteRecursively()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun lrclibHonorsBoundedRetryAfterOn429And503AndSendsUpdatedUserAgentHeader() = runTest {
+        val observedDelayMs = mutableListOf<Long>()
+        var attempts = 0
+        val client = LrclibClient(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            retryDelaysMs = listOf(100L, 200L),
+            jitterMsProvider = { 50L },
+            delayOverrideMs = { ms -> observedDelayMs += ms },
+            httpGet = { _ ->
+                attempts++
+                when (attempts) {
+                    1 -> HttpResponse(429, "{}", retryAfterHeader = "3") // 3000ms + 50ms jitter
+                    2 -> HttpResponse(503, "{}", retryAfterHeader = "9999") // capped to 12_000ms + 50ms
+                    else -> HttpResponse(200, """{"plainLyrics":"After retry"}""")
+                }
+            }
+        )
+
+        val res = client.fetchLyrics("Track", "Artist", album = null, durationMs = 120_000L)
+        assertTrue(res is LrclibFetchResult.Found)
+        assertEquals(listOf(3_050L, 12_050L), observedDelayMs)
+
+        // Verify real HTTP User-Agent contains WaveBridge/1.1.0 and GitHub link over loopback
+        val server = ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        var seenUa = ""
+        val serverThread = Thread {
+            server.accept().use { sock ->
+                val reader = sock.getInputStream().bufferedReader()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                    if (line.startsWith("User-Agent:", ignoreCase = true)) {
+                        seenUa = line.substringAfter(':').trim()
+                    }
+                }
+                val resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                sock.getOutputStream().write(resp.toByteArray())
+            }
+        }.apply { start() }
+        try {
+            val resp = LrclibClient.defaultHttpGet("http://127.0.0.1:${server.localPort}/api/get")
+            assertEquals(404, resp.code)
+            serverThread.join(1_500L)
+            assertEquals("WaveBridge/1.1.0 (https://github.com/NaomizChill/WaveBridge)", seenUa)
+        } finally {
+            server.close()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun lrclibSearchCandidatesSortsSyncedClosestAndAppliesManualChoiceIntoRepositoryCache() = runTest {
+        val searchBody = """
+            [
+              {"id":1,"trackName":"My Song","artistName":"Band","albumName":"Live","duration":210.0,"plainLyrics":"Plain acoustic"},
+              {"id":2,"trackName":"My Song","artistName":"Band","albumName":"Studio","duration":181.0,"syncedLyrics":"[00:05.00]Synced line 1\n[00:10.00]Synced line 2"},
+              {"id":3,"trackName":"My Song","artistName":"Band","albumName":"Demo","duration":180.0,"instrumental":true}
+            ]
+        """.trimIndent()
+        val client = LrclibClient(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            retryDelaysMs = emptyList(),
+            httpGet = { url ->
+                if (url.contains("/api/search")) HttpResponse(200, searchBody) else HttpResponse(404, "{}")
+            }
+        )
+
+        val searchRes = client.searchCandidates(title = "My Song", artist = "Band", durationMs = 180_000L)
+        assertTrue(searchRes is LrclibSearchResult.Candidates)
+        val candidates = (searchRes as LrclibSearchResult.Candidates).items
+        assertEquals(2, candidates.size) // instrumental filtered out
+        assertTrue(candidates[0].hasSynced)
+        assertEquals("Studio", candidates[0].albumName)
+        assertFalse(candidates[1].hasSynced)
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val cacheDir = File(app.cacheDir, "lyrics_manual_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val emissions = mutableListOf<LyricsPayload?>()
+            val repo = LyricsRepository(
+                scope = this,
+                lrclibClient = client,
+                cacheDir = cacheDir,
+                ioDispatcher = StandardTestDispatcher(testScheduler)
+            ) { emissions += it }
+
+            val np = NowPlayingPayload(title = "My Song", artist = "Band", packageName = "com.skiy.lane", durationMs = 180_000L)
+            val key = LrcParser.trackIdentityKey(np)
+            repo.setAutoFetchEnabled(false)
+            repo.onTrackChanged(np, metadataLyrics = null)
+            runCurrent()
+
+            repo.applyManualCandidate(key, candidates[0])
+            runCurrent()
+            val emitted = emissions.lastOrNull()
+            assertEquals(LyricsStatus.SYNCED, emitted?.status)
+            assertEquals("Synced line 1", emitted?.lines?.firstOrNull()?.text)
+
+            // Switching away and returning hits cached manual selection immediately
+            repo.onTrackChanged(null, null)
+            runCurrent()
+            repo.onTrackChanged(np, metadataLyrics = null)
+            runCurrent()
+            assertEquals(LyricsStatus.SYNCED, emissions.lastOrNull()?.status)
+            assertEquals("Synced line 1", emissions.lastOrNull()?.lines?.firstOrNull()?.text)
+        } finally {
+            cacheDir.deleteRecursively()
         }
     }
 }

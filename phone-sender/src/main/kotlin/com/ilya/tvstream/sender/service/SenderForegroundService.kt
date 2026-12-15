@@ -15,6 +15,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
@@ -30,7 +31,15 @@ import android.view.accessibility.AccessibilityManager
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.ilya.tvstream.sender.R
+import com.ilya.tvstream.sender.StartCaptureTrampolineActivity
+import com.ilya.tvstream.sender.capture.AudioAppFilterMode
+import com.ilya.tvstream.sender.capture.AudioAppFilterResolver
 import com.ilya.tvstream.sender.capture.AudioCaptureController
+import com.ilya.tvstream.sender.capture.ResolvedAudioAppFilter
+import com.ilya.tvstream.sender.capture.SelectableAudioApp
+import com.ilya.tvstream.sender.widget.WaveBridgeWidgetProvider
+import com.ilya.tvstream.sender.lyrics.LrclibSearchCandidate
+import com.ilya.tvstream.sender.lyrics.LrclibSearchResult
 import com.ilya.tvstream.sender.lyrics.LyricsRepository
 import com.ilya.tvstream.sender.media.PhoneRemoteVolumeSession
 import com.ilya.tvstream.sender.metadata.ActiveMediaMonitor
@@ -40,6 +49,8 @@ import com.ilya.tvstream.sender.network.DiscoveredLanReceiver
 import com.ilya.tvstream.sender.network.NsdReceiverDiscovery
 import com.ilya.tvstream.sender.shizuku.IShizukuAudioService
 import com.ilya.tvstream.sender.shizuku.ShizukuAudioUserService
+import com.ilya.tvstream.sender.shizuku.ShizukuPermissionGrantReport
+import com.ilya.tvstream.sender.shizuku.StreamMusicMuteGuard
 import com.ilya.tvstream.sender.transport.DisconnectReason
 import com.ilya.tvstream.sender.transport.PhoneTransportCallbacks
 import com.ilya.tvstream.sender.transport.PhoneTransportManager
@@ -47,16 +58,21 @@ import com.ilya.tvstream.sender.transport.TransportModeSetting
 import com.ilya.tvstream.shared.lyrics.LrcParser
 import com.ilya.tvstream.shared.protocol.AudioCodecMode
 import com.ilya.tvstream.shared.protocol.AudioQualityPolicy
+import com.ilya.tvstream.shared.protocol.CustomEqSpec
 import com.ilya.tvstream.shared.protocol.EqPreset
 import com.ilya.tvstream.shared.protocol.HeartbeatPayload
 import com.ilya.tvstream.shared.protocol.LatencyProfile
+import com.ilya.tvstream.shared.protocol.LanQrConnectTarget
 import com.ilya.tvstream.shared.protocol.NowPlayingPayload
 import com.ilya.tvstream.shared.protocol.ProfileOrigin
 import com.ilya.tvstream.shared.protocol.ProfileUpdatePayload
 import com.ilya.tvstream.shared.protocol.RemoteAction
 import com.ilya.tvstream.shared.protocol.RemoteCommandPayload
 import com.ilya.tvstream.shared.protocol.TvVolumeMode
+import com.ilya.tvstream.shared.protocol.StereoBalancePolicy
+import com.ilya.tvstream.shared.protocol.VideoSyncPolicy
 import com.ilya.tvstream.shared.protocol.VolumeControlPayload
+import com.ilya.tvstream.shared.protocol.WaveBridgeConnectUri
 import com.ilya.tvstream.shared.session.ProfileSyncTracker
 import java.io.File
 import java.lang.ref.WeakReference
@@ -64,6 +80,7 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -76,6 +93,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
 object BtTargetSelector {
@@ -85,36 +103,8 @@ object BtTargetSelector {
         val majorDeviceClass: Int
     )
 
-    private val IPV4_REGEX = Regex(
-        "^((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)$"
-    )
-
-    fun parseLanHostAndPort(rawInput: String?, defaultPort: Int = 47820): Pair<String, Int>? {
-        val trimmed = rawInput?.trim().orEmpty()
-        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it == '/' }) return null
-        val colonCount = trimmed.count { it == ':' }
-        val hostPart: String
-        val portPart: Int
-        if (colonCount == 1) {
-            val idx = trimmed.indexOf(':')
-            hostPart = trimmed.substring(0, idx).trim()
-            val parsedPort = trimmed.substring(idx + 1).trim().toIntOrNull() ?: return null
-            if (parsedPort !in 1..65535) return null
-            portPart = parsedPort
-        } else if (colonCount == 0) {
-            hostPart = trimmed
-            portPart = defaultPort
-        } else {
-            return null
-        }
-        if (hostPart.isEmpty()) return null
-        val hostOk = if (hostPart.any { it.isDigit() } && hostPart.count { it == '.' } == 3) {
-            IPV4_REGEX.matches(hostPart)
-        } else {
-            hostPart.all { it.isLetterOrDigit() || it == '-' || it == '.' }
-        }
-        return if (hostOk) hostPart to portPart else null
-    }
+    fun parseLanHostAndPort(rawInput: String?, defaultPort: Int = 47820): Pair<String, Int>? =
+        WaveBridgeConnectUri.parseLanHostAndPort(rawInput, defaultPort)
 
     fun isValidLanHost(host: String?): Boolean = parseLanHostAndPort(host) != null
 
@@ -164,14 +154,17 @@ object BtTargetSelector {
             if (idx >= 0) {
                 val cur = result[idx]
                 if (cur.lastLanIp.isNullOrBlank()) {
-                    result[idx] = cur.copy(lastLanIp = recv.host)
+                    result[idx] = cur.copy(lastLanIp = recv.host, lanPort = recv.port)
+                } else if (cur.lastLanIp == recv.host && cur.lanPort != recv.port) {
+                    result[idx] = cur.copy(lanPort = recv.port)
                 }
                 matchedHosts += recv.host
             } else if (recv.host !in matchedHosts) {
                 result += PairedTvTarget(
                     name = cleanRecvName.ifBlank { "WaveBridge TV (${recv.host})" },
                     btAddress = null,
-                    lastLanIp = recv.host
+                    lastLanIp = recv.host,
+                    lanPort = recv.port
                 )
                 matchedHosts += recv.host
             }
@@ -218,8 +211,10 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
     val uiState: StateFlow<PhoneSenderUiState> = _uiState.asStateFlow()
 
     private val prefs by lazy { getSharedPreferences("wavebridge_sender", Context.MODE_PRIVATE) }
+    private val perTvProfileStore by lazy { PerTvProfileStore(prefs) }
     private val profileTracker = ProfileSyncTracker()
     private val volumeSyncTracker = ProfileSyncTracker()
+    private var debouncedProfileSyncJob: Job? = null
 
     private lateinit var transportManager: PhoneTransportManager
     private lateinit var captureController: AudioCaptureController
@@ -232,7 +227,12 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
     private var nsdDiscovery: NsdReceiverDiscovery? = null
     @Volatile private var isServiceDestroyed: Boolean = false
     @Volatile private var discoveredLanReceivers: List<DiscoveredLanReceiver> = emptyList()
+    @Volatile private var qrConnectedReceivers: List<DiscoveredLanReceiver> = emptyList()
     @Volatile private var rawShizukuZeroPcmActive: Boolean = false
+    @Volatile private var pendingRemoteSleepOverrideMin: Int? = null
+    @Volatile private var pendingRemoteSleepOverrideUntilMs: Long = 0L
+    @Volatile private var pendingRemoteAmbientOverride: Boolean? = null
+    @Volatile private var pendingRemoteAmbientOverrideUntilMs: Long = 0L
     private var reacquireJob: Job? = null
     private var remoteVolumeRefreshJob: Job? = null
     private val artworkCacheByHash: MutableMap<String, ByteArray> = java.util.Collections.synchronizedMap(
@@ -247,10 +247,18 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
     private var mediaProjection: MediaProjection? = null
     private var partialWakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var activeWifiLockMode: Int? = null
     @Volatile private var streamingLocksActive: Boolean = false
+    @Volatile private var activeTransportIsLan: Boolean = false
     private var shizukuAudioService: IShizukuAudioService? = null
     private var shizukuServiceArgs: Shizuku.UserServiceArgs? = null
     private val shizukuBindMutex = Mutex()
+    private val shizukuTransitionMutex = Mutex()
+    private val shizukuMuteSafetyGuard: StreamMusicMuteGuard by lazy {
+        StreamMusicMuteGuard(getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+    }
+
+    internal fun shizukuMuteSafetyGuardForTest(): StreamMusicMuteGuard = shizukuMuteSafetyGuard
     private val shizukuDeathToken = Binder()
     @Volatile private var shizukuReadFd: ParcelFileDescriptor? = null
     private var shizukuStartJob: Job? = null
@@ -259,12 +267,13 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
     private val shizukuConn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val bound = IShizukuAudioService.Stub.asInterface(service)
-            shizukuAudioService = bound
             runCatching { bound?.registerClientToken(shizukuDeathToken) }
+            shizukuAudioService = bound
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             shizukuAudioService = null
+            shizukuMuteSafetyGuard.restoreSafetySnapshotsIfStranded("shizuku_disconnected")
         }
     }
 
@@ -413,7 +422,7 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
             discoveredLanReceivers = list
             serviceScope.launch {
                 _uiState.update { cur ->
-                    cur.copy(targets = BtTargetSelector.mergeLanDiscovery(cur.targets, list))
+                    cur.copy(targets = BtTargetSelector.mergeLanDiscovery(cur.targets, list + qrConnectedReceivers))
                 }
             }
         }.also { it.start() }
@@ -428,6 +437,7 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
             ACTION_RETURN_TO_PHONE -> stopStreamingSession(getString(R.string.phone_status_returned_to_phone))
             ACTION_TOGGLE_PAUSE_MEDIA -> mediaMonitor.executeRemoteCommand(RemoteCommandPayload(RemoteAction.TOGGLE))
             ACTION_START_MEDIA_PROJECTION -> {
+                applyShortcutExtrasIfPresent(intent)
                 val resCode = intent.getIntExtra(EXTRA_RESULT_CODE, Int.MIN_VALUE)
                 val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -439,9 +449,22 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
                     startMediaProjectionSession(resCode, data)
                 }
             }
-            ACTION_START_SHIZUKU -> startShizukuSession()
+            ACTION_START_SHIZUKU -> {
+                applyShortcutExtrasIfPresent(intent)
+                startShizukuSession()
+            }
         }
         return START_NOT_STICKY
+    }
+
+    private fun applyShortcutExtrasIfPresent(intent: Intent) {
+        val host = intent.getStringExtra(StartCaptureTrampolineActivity.EXTRA_TARGET_HOST)
+        val port = intent.getIntExtra(StartCaptureTrampolineActivity.EXTRA_TARGET_PORT, 47820)
+        val btAddr = intent.getStringExtra(StartCaptureTrampolineActivity.EXTRA_TARGET_BT_ADDR)
+        val name = intent.getStringExtra(StartCaptureTrampolineActivity.EXTRA_TARGET_NAME)
+        if (!host.isNullOrBlank() || !btAddr.isNullOrBlank() || !name.isNullOrBlank()) {
+            applyPinnedShortcutTarget(host = host, port = port, btAddress = btAddr, tvName = name)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -449,6 +472,17 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
     fun startMediaProjectionSession(resultCode: Int, consentData: Intent) {
         stopStreamingSession(clearStatus = false)
         refreshSystemChecks()
+        val resolvedAppFilter = resolveCurrentAudioAppFilter()
+        if (resolvedAppFilter is ResolvedAudioAppFilter.InvalidEmptySelection) {
+            val errMsg = getString(R.string.phone_app_filter_empty_error)
+            _uiState.update {
+                it.copy(
+                    statusBanner = errMsg,
+                    diagnostics = it.diagnostics.copy(lastError = errMsg)
+                )
+            }
+            return
+        }
         val fgsType = SenderFgsTypeResolver.resolveTypes(
             isShizuku = false,
             hasBtPermission = _uiState.value.hasBluetoothConnect,
@@ -475,86 +509,139 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
                 return
             }
         }
-        captureController.startMediaProjectionCapture(proj)
+        captureController.startMediaProjectionCapture(proj, resolvedAppFilter)
     }
 
     fun startShizukuSession() {
         stopStreamingSession(clearStatus = false)
         refreshSystemChecks()
+        val currentState = _uiState.value
+        val resolvedAppFilter = resolveCurrentAudioAppFilter(currentState)
+        if (resolvedAppFilter is ResolvedAudioAppFilter.InvalidEmptySelection) {
+            val errMsg = getString(R.string.phone_app_filter_empty_error)
+            _uiState.update {
+                it.copy(
+                    statusBanner = errMsg,
+                    diagnostics = it.diagnostics.copy(lastError = errMsg)
+                )
+            }
+            return
+        }
+        val shizukuFilterMode = currentState.audioAppFilterMode.shizukuCode
+        val shizukuTargetUids = when (resolvedAppFilter) {
+            is ResolvedAudioAppFilter.IncludeUids -> resolvedAppFilter.uids
+            is ResolvedAudioAppFilter.ExcludeUids -> resolvedAppFilter.uids
+            else -> null
+        }
         val fgsType = SenderFgsTypeResolver.resolveTypes(
             isShizuku = true,
-            hasBtPermission = _uiState.value.hasBluetoothConnect,
+            hasBtPermission = currentState.hasBluetoothConnect,
             sdkInt = Build.VERSION.SDK_INT
         )
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(_uiState.value.copy(isStreaming = true)), fgsType)
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(currentState.copy(isStreaming = true)), fgsType)
 
         shizukuStartJob = serviceScope.launch(Dispatchers.IO) {
             val myJob = kotlin.coroutines.coroutineContext[Job]
-            val svc = ensureShizukuUserService()
-            if (!isActive || shizukuStartJob !== myJob) return@launch
-            if (svc == null) {
-                serviceScope.launch {
-                    prefs.edit().putString("capture_mode", CaptureModePreference.MEDIA_PROJECTION.name).apply()
-                    _uiState.update {
-                        it.copy(
-                            captureModePreference = CaptureModePreference.MEDIA_PROJECTION,
-                            diagnostics = it.diagnostics.copy(
-                                shizukuStatus = getString(R.string.phone_shizuku_status_connect_failed),
-                                lastError = getString(R.string.phone_shizuku_err_fallback)
+            shizukuTransitionMutex.withLock {
+                if (!isActive || shizukuStartJob !== myJob) return@withLock
+                val svc = ensureShizukuUserService()
+                if (!isActive || shizukuStartJob !== myJob) return@withLock
+                if (svc == null) {
+                    serviceScope.launch {
+                        prefs.edit().putString("capture_mode", CaptureModePreference.MEDIA_PROJECTION.name).apply()
+                        _uiState.update {
+                            it.copy(
+                                captureModePreference = CaptureModePreference.MEDIA_PROJECTION,
+                                diagnostics = it.diagnostics.copy(
+                                    shizukuStatus = getString(R.string.phone_shizuku_status_connect_failed),
+                                    lastError = getString(R.string.phone_shizuku_err_fallback)
+                                )
                             )
-                        )
+                        }
+                        stopStreamingSession(getString(R.string.phone_status_shizuku_switched))
                     }
-                    stopStreamingSession(getString(R.string.phone_status_shizuku_switched))
+                    return@withLock
                 }
-                return@launch
-            }
-            val pipe = ParcelFileDescriptor.createPipe()
-            shizukuReadFd = pipe[0]
-            val result = runCatching {
-                svc.startCaptureLoopback(48_000, pipe[1], shizukuDeathToken)
-            }.getOrElse { "ERROR: ${it.message}" }
-            runCatching { pipe[1].close() }
+                val pipe = ParcelFileDescriptor.createPipe()
+                shizukuReadFd = pipe[0]
+                var abortedOnCancel = false
+                val result = shizukuMuteSafetyGuard.runWithIpcSafetyNet {
+                    try {
+                        runCatching {
+                            svc.startCaptureLoopbackFiltered(
+                                48_000,
+                                pipe[1],
+                                shizukuDeathToken,
+                                shizukuFilterMode,
+                                shizukuTargetUids
+                            )
+                        }.getOrElse { "ERROR: ${it.message}" }
+                    } finally {
+                        withContext(NonCancellable) {
+                            runCatching { pipe[1].close() }
+                            if (!isActive || shizukuStartJob !== myJob) {
+                                abortedOnCancel = true
+                                runCatching { svc.stopCapture() }
+                                runCatching { pipe[0].close() }
+                                if (shizukuReadFd === pipe[0]) {
+                                    shizukuReadFd = null
+                                }
+                            }
+                        }
+                    }
+                }
+                if (abortedOnCancel || !isActive || shizukuStartJob !== myJob) {
+                    return@withLock
+                }
 
-            if (!isActive || shizukuStartJob !== myJob) {
-                runCatching { svc.stopCapture() }
-                runCatching { pipe[0].close() }
-                shizukuReadFd = null
-                return@launch
-            }
+                if (result != "OK") {
+                    runCatching { pipe[0].close() }
+                    if (shizukuReadFd === pipe[0]) {
+                        shizukuReadFd = null
+                    }
+                    serviceScope.launch {
+                        prefs.edit().putString("capture_mode", CaptureModePreference.MEDIA_PROJECTION.name).apply()
+                        _uiState.update {
+                            it.copy(
+                                captureModePreference = CaptureModePreference.MEDIA_PROJECTION,
+                                diagnostics = it.diagnostics.copy(shizukuStatus = result, lastError = result)
+                            )
+                        }
+                        stopStreamingSession(getString(R.string.phone_status_shizuku_loopback_failed))
+                    }
+                    return@withLock
+                }
 
-            if (result != "OK") {
-                runCatching { pipe[0].close() }
-                shizukuReadFd = null
                 serviceScope.launch {
-                    prefs.edit().putString("capture_mode", CaptureModePreference.MEDIA_PROJECTION.name).apply()
-                    _uiState.update {
-                        it.copy(
-                            captureModePreference = CaptureModePreference.MEDIA_PROJECTION,
-                            diagnostics = it.diagnostics.copy(shizukuStatus = result, lastError = result)
-                        )
+                    if (myJob?.isCancelled == true || shizukuStartJob !== myJob) {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            shizukuMuteSafetyGuard.runWithIpcSafetyNet {
+                                runCatching { svc.stopCapture() }
+                            }
+                        }
+                        runCatching { pipe[0].close() }
+                        if (shizukuReadFd === pipe[0]) {
+                            shizukuReadFd = null
+                        }
+                        return@launch
                     }
-                    stopStreamingSession(getString(R.string.phone_status_shizuku_loopback_failed))
+                    val shizukuActiveLabel = getString(R.string.phone_shizuku_status_active)
+                    val shizukuCaptureLabel = getString(R.string.phone_capture_label_shizuku)
+                    _uiState.update { it.copy(diagnostics = it.diagnostics.copy(shizukuStatus = shizukuActiveLabel)) }
+                    if (!startTransportAndPipeline(captureLabel = shizukuCaptureLabel)) {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            shizukuMuteSafetyGuard.runWithIpcSafetyNet {
+                                runCatching { svc.stopCapture() }
+                            }
+                        }
+                        runCatching { pipe[0].close() }
+                        if (shizukuReadFd === pipe[0]) {
+                            shizukuReadFd = null
+                        }
+                        return@launch
+                    }
+                    captureController.startShizukuPipeCapture(pipe[0])
                 }
-                return@launch
-            }
-
-            serviceScope.launch {
-                if (myJob?.isCancelled == true || shizukuStartJob !== myJob) {
-                    runCatching { svc.stopCapture() }
-                    runCatching { pipe[0].close() }
-                    shizukuReadFd = null
-                    return@launch
-                }
-                val shizukuActiveLabel = getString(R.string.phone_shizuku_status_active)
-                val shizukuCaptureLabel = getString(R.string.phone_capture_label_shizuku)
-                _uiState.update { it.copy(diagnostics = it.diagnostics.copy(shizukuStatus = shizukuActiveLabel)) }
-                if (!startTransportAndPipeline(captureLabel = shizukuCaptureLabel)) {
-                    runCatching { svc.stopCapture() }
-                    runCatching { pipe[0].close() }
-                    shizukuReadFd = null
-                    return@launch
-                }
-                captureController.startShizukuPipeCapture(pipe[0])
             }
         }
     }
@@ -562,8 +649,9 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
     private fun resolveConfiguredEndpoint(state: PhoneSenderUiState): Pair<String?, Int> {
         val selected = state.targets.getOrNull(state.selectedTargetIndex)
         val raw = state.manualLanIp.ifBlank { selected?.lastLanIp } ?: return null to state.manualLanPort
-        val parsed = BtTargetSelector.parseLanHostAndPort(raw, state.manualLanPort)
-        return if (parsed != null) parsed.first to parsed.second else null to state.manualLanPort
+        val fallbackPort = if (state.manualLanIp.isNotBlank()) state.manualLanPort else (selected?.lanPort ?: state.manualLanPort)
+        val parsed = BtTargetSelector.parseLanHostAndPort(raw, fallbackPort)
+        return if (parsed != null) parsed.first to parsed.second else null to fallbackPort
     }
 
     private fun startTransportAndPipeline(captureLabel: String): Boolean {
@@ -582,11 +670,12 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
             stopStreamingSession(getString(R.string.phone_status_invalid_lan_ip))
             return false
         }
+        val isLanInitially = mode == TransportModeSetting.LAN_ONLY ||
+            (mode == TransportModeSetting.AUTO_LAN_FIRST && !lanHost.isNullOrBlank())
+        activeTransportIsLan = isLanInitially
         acquirePartialWakeLock()
         setNsdDiscoveryActive(false)
         mediaMonitor.refreshNow()
-        val isLanInitially = mode == TransportModeSetting.LAN_ONLY ||
-            (mode == TransportModeSetting.AUTO_LAN_FIRST && !lanHost.isNullOrBlank())
         val initialCodec = transportManager.activeCodecForTransport(
             isLanInitially,
             state.latencyProfile,
@@ -610,6 +699,9 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
         transportManager.startConnecting()
 
         isStreamingGlobal = true
+        activeReceiverNameGlobal = selected?.name?.takeIf { it.isNotBlank() } ?: lanHost?.takeIf { it.isNotBlank() }
+        activeReceiverHostGlobal = lanHost?.takeIf { it.isNotBlank() }
+        activeReceiverBtAddrGlobal = selected?.btAddress?.takeIf { it.isNotBlank() }
         isBgVolumeKeysEnabledGlobal = state.bgVolumeKeysEnabled
         requestTileRefresh()
         autoDndController.syncState(enabled = state.autoDndEnabled, streaming = true)
@@ -646,7 +738,11 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
         rawShizukuZeroPcmActive = false
         captureController.beginStop()
         // Close pipes/MediaProjection AFTER clearing captureController.running so EOF is ignored on intentional stop!
-        runCatching { shizukuAudioService?.stopCapture() }
+        shizukuAudioService?.let { svc ->
+            shizukuMuteSafetyGuard.runBlockingSafetyNet {
+                runCatching { svc.stopCapture() }
+            }
+        }
         runCatching { shizukuReadFd?.close() }
         shizukuReadFd = null
         runCatching {
@@ -666,7 +762,14 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
         }
 
         isStreamingGlobal = false
+        activeReceiverNameGlobal = null
+        activeReceiverHostGlobal = null
+        activeReceiverBtAddrGlobal = null
         requestTileRefresh()
+        pendingRemoteSleepOverrideMin = null
+        pendingRemoteSleepOverrideUntilMs = 0L
+        pendingRemoteAmbientOverride = null
+        pendingRemoteAmbientOverrideUntilMs = 0L
         if (clearStatus) {
             setNsdDiscoveryActive(true)
             _uiState.update {
@@ -674,6 +777,9 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
                     isStreaming = false,
                     isReconnecting = false,
                     connectedReceiverName = null,
+                    tvAmbientClockActive = false,
+                    tvSleepTimerMinutes = 0,
+                    tvSleepRemainingSec = 0,
                     statusBanner = statusText ?: getString(R.string.phone_status_ready),
                     shizukuMmapSilenceHint = false,
                     isReacquiringShizukuAudio = false,
@@ -695,6 +801,7 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
                 ComponentName(this, WaveBridgeTileService::class.java)
             )
         }
+        WaveBridgeWidgetProvider.requestUpdateAll(this)
     }
 
     private suspend fun dispatchMediaCommandFallback(
@@ -790,12 +897,30 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
         } else false
         val a11yVolumeEnabled = isAccessibilityVolumeServiceEnabled(this)
 
-        val targets = BtTargetSelector.mergeLanDiscovery(loadBondedTargets(btPerm), discoveredLanReceivers)
+        val targets = BtTargetSelector.mergeLanDiscovery(
+            loadBondedTargets(btPerm),
+            discoveredLanReceivers + qrConnectedReceivers
+        )
         val updated = _uiState.updateAndGet { cur ->
             val savedIdx = prefs.getInt("target_idx", 0).coerceIn(0, (targets.size - 1).coerceAtLeast(0))
-            cur.copy(
-                targets = targets,
-                selectedTargetIndex = savedIdx,
+            val tempState = cur.copy(targets = targets, selectedTargetIndex = savedIdx)
+            val savedProfile = if (!cur.isStreaming) {
+                perTvProfileStore.getProfile(currentTvProfileKey(tempState))
+            } else {
+                null
+            }
+            tempState.copy(
+                latencyProfile = savedProfile?.latencyProfile ?: cur.latencyProfile,
+                eqPreset = savedProfile?.eqPreset ?: cur.eqPreset,
+                customEqEnabled = savedProfile?.customEqEnabled ?: cur.customEqEnabled,
+                customEqBandsDb = savedProfile?.customEqBandsDb ?: cur.customEqBandsDb,
+                nightModeDrcEnabled = savedProfile?.nightModeDrcEnabled ?: cur.nightModeDrcEnabled,
+                loudnessEnabled = savedProfile?.loudnessEnabled ?: cur.loudnessEnabled,
+                videoSyncOffsetMs = savedProfile?.videoSyncOffsetMs ?: cur.videoSyncOffsetMs,
+                monoEnabled = savedProfile?.monoEnabled ?: cur.monoEnabled,
+                balance = savedProfile?.balance ?: cur.balance,
+                autoLevelerEnabled = savedProfile?.autoLevelerEnabled ?: cur.autoLevelerEnabled,
+                volumeMode = savedProfile?.tvVolumeMode ?: cur.volumeMode,
                 hasBluetoothConnect = btPerm,
                 hasRecordAudio = recPerm,
                 hasPostNotifications = notifPerm,
@@ -847,12 +972,336 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
 
     fun selectTarget(index: Int) {
         prefs.edit().putInt("target_idx", index).apply()
-        _uiState.update { it.copy(selectedTargetIndex = index) }
+        val prev = _uiState.value
+        val candidateState = prev.copy(selectedTargetIndex = index)
+        candidateState.targets.getOrNull(index)?.name?.takeIf { it.isNotBlank() }?.let { chosenName ->
+            prefs.edit().putString("last_tv_name", chosenName).apply()
+        }
+        val tvKey = currentTvProfileKey(candidateState)
+        val savedProfile = perTvProfileStore.getProfile(tvKey)
+        if (savedProfile != null) {
+            val next = _uiState.updateAndGet {
+                it.copy(
+                    selectedTargetIndex = index,
+                    latencyProfile = savedProfile.latencyProfile,
+                    eqPreset = savedProfile.eqPreset,
+                    customEqEnabled = savedProfile.customEqEnabled,
+                    customEqBandsDb = savedProfile.customEqBandsDb,
+                    nightModeDrcEnabled = savedProfile.nightModeDrcEnabled,
+                    loudnessEnabled = savedProfile.loudnessEnabled,
+                    videoSyncOffsetMs = savedProfile.videoSyncOffsetMs,
+                    monoEnabled = savedProfile.monoEnabled,
+                    balance = savedProfile.balance,
+                    autoLevelerEnabled = savedProfile.autoLevelerEnabled,
+                    volumeMode = savedProfile.tvVolumeMode
+                )
+            }
+            if (next.isStreaming) {
+                updateAndSyncProfile { next }
+                sendVolumeModeToReceiver(next)
+            }
+        } else {
+            _uiState.update { it.copy(selectedTargetIndex = index) }
+        }
+        WaveBridgeWidgetProvider.requestUpdateAll(this)
     }
 
     fun setManualLanHost(ip: String) {
         prefs.edit().putString("manual_lan_ip", ip.trim()).apply()
         _uiState.update { it.copy(manualLanIp = ip.trim()) }
+        WaveBridgeWidgetProvider.requestUpdateAll(this)
+    }
+
+    fun applyQrConnectTarget(target: LanQrConnectTarget) {
+        val endpoint = target.formattedHostPort()
+        val displayName = target.tvName?.takeIf { it.isNotBlank() } ?: endpoint
+        val entry = DiscoveredLanReceiver(
+            name = displayName,
+            host = target.host,
+            port = target.port
+        )
+        qrConnectedReceivers = (qrConnectedReceivers.filterNot { it.host == target.host } + entry)
+        val nextTransportPref = if (_uiState.value.transportPreference == TransportPreference.BLUETOOTH_ONLY) {
+            TransportPreference.AUTO_LAN_FIRST
+        } else {
+            _uiState.value.transportPreference
+        }
+        prefs.edit()
+            .putString("manual_lan_ip", endpoint)
+            .putInt("manual_lan_port", target.port)
+            .putString("transport_pref", nextTransportPref.name)
+            .putString("last_tv_name", displayName)
+            .apply()
+
+        val updated = _uiState.updateAndGet { cur ->
+            val merged = BtTargetSelector.mergeLanDiscovery(cur.targets, qrConnectedReceivers)
+            val matchIdx = merged.indexOfFirst { item ->
+                item.lastLanIp == target.host ||
+                    (!target.tvName.isNullOrBlank() && item.name.equals(target.tvName, ignoreCase = true))
+            }.let { idx -> if (idx >= 0) idx else cur.selectedTargetIndex.coerceIn(0, (merged.size - 1).coerceAtLeast(0)) }
+            prefs.edit().putInt("target_idx", matchIdx).apply()
+            val withTarget = cur.copy(
+                targets = merged,
+                selectedTargetIndex = matchIdx,
+                manualLanIp = endpoint,
+                manualLanPort = target.port,
+                transportPreference = nextTransportPref,
+                statusBanner = getString(R.string.phone_qr_connected_banner, displayName)
+            )
+            val savedProfile = if (!cur.isStreaming) {
+                perTvProfileStore.getProfile(currentTvProfileKey(withTarget))
+            } else {
+                null
+            }
+            if (savedProfile != null) {
+                withTarget.copy(
+                    latencyProfile = savedProfile.latencyProfile,
+                    eqPreset = savedProfile.eqPreset,
+                    customEqEnabled = savedProfile.customEqEnabled,
+                    customEqBandsDb = savedProfile.customEqBandsDb,
+                    nightModeDrcEnabled = savedProfile.nightModeDrcEnabled,
+                    loudnessEnabled = savedProfile.loudnessEnabled,
+                    videoSyncOffsetMs = savedProfile.videoSyncOffsetMs,
+                    monoEnabled = savedProfile.monoEnabled,
+                    balance = savedProfile.balance,
+                    autoLevelerEnabled = savedProfile.autoLevelerEnabled,
+                    volumeMode = savedProfile.tvVolumeMode
+                )
+            } else {
+                withTarget
+            }
+        }
+        if (updated.isStreaming) {
+            updateAndSyncProfile { updated }
+            sendVolumeModeToReceiver(updated)
+        }
+        WaveBridgeWidgetProvider.requestUpdateAll(this)
+    }
+
+    fun applyPinnedShortcutTarget(host: String?, port: Int, btAddress: String?, tvName: String?) {
+        val validPort = port.takeIf { it in 1..65535 } ?: 47820
+        val cleanHost = host?.trim()?.takeIf { it.isNotBlank() && WaveBridgeConnectUri.parseLanHostAndPort(it, validPort) != null }
+        val cleanBt = btAddress?.trim()?.takeIf { it.isNotBlank() }
+        val cleanName = tvName?.trim()?.takeIf { it.isNotBlank() }
+        if (cleanHost != null) {
+            val entry = DiscoveredLanReceiver(
+                name = cleanName ?: cleanHost,
+                host = cleanHost,
+                port = validPort
+            )
+            qrConnectedReceivers = (qrConnectedReceivers.filterNot { it.host == cleanHost } + entry)
+        }
+        val nextTransportPref = when {
+            cleanHost != null && cleanBt == null && _uiState.value.transportPreference == TransportPreference.BLUETOOTH_ONLY ->
+                TransportPreference.AUTO_LAN_FIRST
+            cleanHost == null && cleanBt != null && _uiState.value.transportPreference == TransportPreference.LAN_ONLY ->
+                TransportPreference.BLUETOOTH_ONLY
+            else -> _uiState.value.transportPreference
+        }
+        val endpoint = cleanHost?.let { if (validPort != 47820) "$it:$validPort" else it } ?: ""
+        prefs.edit()
+            .putString("manual_lan_ip", endpoint)
+            .putInt("manual_lan_port", validPort)
+            .putString("transport_pref", nextTransportPref.name)
+            .apply {
+                if (!cleanName.isNullOrBlank()) {
+                    putString("last_tv_name", cleanName)
+                }
+                if (!cleanBt.isNullOrBlank()) {
+                    putString("last_bt_addr", cleanBt)
+                }
+            }
+            .apply()
+
+        _uiState.update { cur ->
+            val merged = BtTargetSelector.mergeLanDiscovery(cur.targets, qrConnectedReceivers)
+            val matchIdx = merged.indexOfFirst { item ->
+                (!cleanBt.isNullOrBlank() && item.btAddress.equals(cleanBt, ignoreCase = true)) ||
+                    (!cleanHost.isNullOrBlank() && item.lastLanIp == cleanHost) ||
+                    (!cleanName.isNullOrBlank() && item.name.equals(cleanName, ignoreCase = true))
+            }.let { idx -> if (idx >= 0) idx else cur.selectedTargetIndex.coerceIn(0, (merged.size - 1).coerceAtLeast(0)) }
+            prefs.edit().putInt("target_idx", matchIdx).apply()
+            val candidate = cur.copy(
+                targets = merged,
+                selectedTargetIndex = matchIdx,
+                manualLanIp = endpoint,
+                manualLanPort = validPort,
+                transportPreference = nextTransportPref
+            )
+            val savedProfile = if (!cur.isStreaming) {
+                perTvProfileStore.getProfile(currentTvProfileKey(candidate))
+            } else {
+                null
+            }
+            if (savedProfile != null) {
+                candidate.copy(
+                    latencyProfile = savedProfile.latencyProfile,
+                    eqPreset = savedProfile.eqPreset,
+                    customEqEnabled = savedProfile.customEqEnabled,
+                    customEqBandsDb = savedProfile.customEqBandsDb,
+                    nightModeDrcEnabled = savedProfile.nightModeDrcEnabled,
+                    loudnessEnabled = savedProfile.loudnessEnabled,
+                    videoSyncOffsetMs = savedProfile.videoSyncOffsetMs,
+                    monoEnabled = savedProfile.monoEnabled,
+                    balance = savedProfile.balance,
+                    autoLevelerEnabled = savedProfile.autoLevelerEnabled,
+                    volumeMode = savedProfile.tvVolumeMode
+                )
+            } else {
+                candidate
+            }
+        }
+        WaveBridgeWidgetProvider.requestUpdateAll(this)
+    }
+
+    fun grantAllPermissionsViaShizuku() {
+        val prev = _uiState.value
+        if (prev.isGrantingShizukuPermissions) return
+        _uiState.update { it.copy(isGrantingShizukuPermissions = true) }
+        serviceScope.launch(Dispatchers.IO) {
+            val svc = ensureShizukuUserService()
+            val report = if (svc == null) {
+                ShizukuPermissionGrantReport(
+                    authorized = false,
+                    errorMessage = getString(R.string.phone_shizuku_status_connect_failed)
+                )
+            } else {
+                val raw = runCatching { svc.grantWaveBridgePermissions(shizukuDeathToken) }
+                    .getOrElse { t ->
+                        ShizukuPermissionGrantReport(
+                            authorized = false,
+                            errorMessage = t.message ?: "Shizuku IPC failed"
+                        ).toWireJson()
+                    }
+                ShizukuPermissionGrantReport.fromWireJson(raw)
+                    ?: ShizukuPermissionGrantReport(authorized = false, errorMessage = raw)
+            }
+            serviceScope.launch {
+                _uiState.update {
+                    it.copy(
+                        isGrantingShizukuPermissions = false,
+                        shizukuPermReport = report
+                    )
+                }
+                refreshSystemChecks()
+            }
+        }
+    }
+
+    fun clearShizukuPermReport() {
+        _uiState.update { it.copy(shizukuPermReport = null) }
+    }
+
+    fun loadSelectableAudioApps(): List<SelectableAudioApp> =
+        AudioAppFilterResolver.loadSelectableAudioApps(
+            packageManager = packageManager,
+            activeMediaApps = mediaMonitor.activeMediaPackagesSnapshot(),
+            selfPackageName = packageName
+        )
+
+    fun setAudioAppFilter(mode: AudioAppFilterMode, packages: Set<String>) {
+        val cleanPackages = packages.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        prefs.edit()
+            .putString("audio_app_filter_mode", mode.name)
+            .putStringSet("audio_app_filter_packages", cleanPackages)
+            .apply()
+        val next = _uiState.updateAndGet {
+            it.copy(
+                audioAppFilterMode = mode,
+                audioAppFilterPackages = cleanPackages
+            )
+        }
+        if (next.isStreaming) {
+            val resolved = resolveCurrentAudioAppFilter(next)
+            if (resolved is ResolvedAudioAppFilter.InvalidEmptySelection) {
+                stopStreamingSession(getString(R.string.phone_app_filter_empty_error))
+                return
+            }
+            if (next.captureModePreference == CaptureModePreference.SHIZUKU_SILENT) {
+                reapplyShizukuCaptureFilter(mode.shizukuCode, resolved)
+            } else {
+                val proj = mediaProjection
+                if (proj != null) {
+                    captureController.startMediaProjectionCapture(proj, resolved)
+                }
+            }
+        }
+    }
+
+    private fun resolveCurrentAudioAppFilter(state: PhoneSenderUiState = _uiState.value): ResolvedAudioAppFilter =
+        AudioAppFilterResolver.resolveForCapture(
+            mode = state.audioAppFilterMode,
+            selectedPackages = state.audioAppFilterPackages
+        ) { pkg ->
+            AudioAppFilterResolver.resolvePackageUid(packageManager, pkg)
+        }
+
+    private fun reapplyShizukuCaptureFilter(filterMode: Int, resolved: ResolvedAudioAppFilter) {
+        val uids = when (resolved) {
+            is ResolvedAudioAppFilter.IncludeUids -> resolved.uids
+            is ResolvedAudioAppFilter.ExcludeUids -> resolved.uids
+            else -> null
+        }
+        shizukuStartJob?.cancel()
+        shizukuStartJob = serviceScope.launch(Dispatchers.IO) {
+            val myJob = kotlin.coroutines.coroutineContext[Job]
+            shizukuTransitionMutex.withLock {
+                if (!isActive || shizukuStartJob !== myJob) return@withLock
+                val svc = ensureShizukuUserService()
+                if (!isActive || shizukuStartJob !== myJob || svc == null) return@withLock
+                captureController.beginStop()
+                val prevRead = shizukuReadFd
+                val pipe = ParcelFileDescriptor.createPipe()
+                var abortedOnCancel = false
+                val result = shizukuMuteSafetyGuard.runWithIpcSafetyNet {
+                    try {
+                        runCatching {
+                            svc.startCaptureLoopbackFiltered(48_000, pipe[1], shizukuDeathToken, filterMode, uids)
+                        }.getOrElse { "ERROR: ${it.message}" }
+                    } finally {
+                        withContext(NonCancellable) {
+                            runCatching { pipe[1].close() }
+                            runCatching { prevRead?.close() }
+                            if (!isActive || shizukuStartJob !== myJob || !_uiState.value.isStreaming) {
+                                abortedOnCancel = true
+                                runCatching { svc.stopCapture() }
+                                runCatching { pipe[0].close() }
+                                if (shizukuReadFd === prevRead || shizukuReadFd === pipe[0]) {
+                                    shizukuReadFd = null
+                                }
+                            }
+                        }
+                    }
+                }
+                if (abortedOnCancel || !isActive || shizukuStartJob !== myJob || !_uiState.value.isStreaming) {
+                    return@withLock
+                }
+                if (result != "OK") {
+                    runCatching { pipe[0].close() }
+                    shizukuReadFd = null
+                    serviceScope.launch {
+                        stopStreamingSession(result)
+                    }
+                    return@withLock
+                }
+                shizukuReadFd = pipe[0]
+                serviceScope.launch {
+                    if (myJob?.isCancelled == true || shizukuStartJob !== myJob || !_uiState.value.isStreaming) {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            shizukuMuteSafetyGuard.runWithIpcSafetyNet {
+                                runCatching { svc.stopCapture() }
+                            }
+                        }
+                        runCatching { pipe[0].close() }
+                        if (shizukuReadFd === pipe[0]) {
+                            shizukuReadFd = null
+                        }
+                        return@launch
+                    }
+                    captureController.startShizukuPipeCapture(pipe[0])
+                }
+            }
+        }
     }
 
     fun setCaptureMode(mode: CaptureModePreference) {
@@ -922,11 +1371,132 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
     }
 
     fun selectEqPreset(preset: EqPreset) {
+        debouncedProfileSyncJob?.cancel()
         updateAndSyncProfile {
             it.copy(
                 eqPreset = preset,
+                customEqEnabled = false,
                 nightModeDrcEnabled = if (preset == EqPreset.NIGHT_EQ) true else it.nightModeDrcEnabled
             )
+        }
+    }
+
+    fun selectCustomEq() {
+        debouncedProfileSyncJob?.cancel()
+        updateAndSyncProfile {
+            it.copy(customEqEnabled = true)
+        }
+    }
+
+    fun setCustomEqBandDb(bandIndex: Int, gainDb: Float) {
+        if (bandIndex !in 0 until CustomEqSpec.BAND_COUNT) return
+        val quantized = CustomEqSpec.quantizeStepDb(gainDb)
+        val next = _uiState.updateAndGet { cur ->
+            val currentBands = CustomEqSpec.normalizeBands(cur.customEqBandsDb).toMutableList()
+            currentBands[bandIndex] = quantized
+            cur.copy(
+                customEqEnabled = true,
+                customEqBandsDb = currentBands
+            )
+        }
+        saveAudioSettings(next)
+        scheduleDebouncedProfileSync()
+    }
+
+    fun resetCustomEqBands() {
+        debouncedProfileSyncJob?.cancel()
+        updateAndSyncProfile {
+            it.copy(
+                customEqEnabled = true,
+                customEqBandsDb = CustomEqSpec.ZERO_BANDS_DB
+            )
+        }
+    }
+
+    fun setVideoSyncOffsetMs(offsetMs: Int) {
+        val clamped = VideoSyncPolicy.clampOffsetMs(offsetMs)
+        val next = _uiState.updateAndGet { it.copy(videoSyncOffsetMs = clamped) }
+        saveAudioSettings(next)
+        scheduleDebouncedProfileSync()
+    }
+
+    fun setMonoEnabled(enabled: Boolean) {
+        debouncedProfileSyncJob?.cancel()
+        updateAndSyncProfile { it.copy(monoEnabled = enabled) }
+    }
+
+    fun setStereoBalance(balance: Float, immediateSync: Boolean = false) {
+        val clamped = StereoBalancePolicy.clamp(balance)
+        if (immediateSync) {
+            debouncedProfileSyncJob?.cancel()
+            updateAndSyncProfile { it.copy(balance = clamped) }
+        } else {
+            val next = _uiState.updateAndGet { it.copy(balance = clamped) }
+            saveAudioSettings(next)
+            scheduleDebouncedProfileSync()
+        }
+    }
+
+    fun setAutoLevelerEnabled(enabled: Boolean) {
+        debouncedProfileSyncJob?.cancel()
+        updateAndSyncProfile { it.copy(autoLevelerEnabled = enabled) }
+    }
+
+    fun setTvSleepTimer(minutes: Int) {
+        val safeMinutes = if (minutes <= 0) 0 else minutes.coerceIn(1, 240)
+        if (_uiState.value.isStreaming) {
+            pendingRemoteSleepOverrideMin = safeMinutes
+            pendingRemoteSleepOverrideUntilMs = android.os.SystemClock.elapsedRealtime() + 1_200L
+            _uiState.update {
+                it.copy(
+                    tvSleepTimerMinutes = safeMinutes,
+                    tvSleepRemainingSec = if (safeMinutes > 0) safeMinutes * 60 else 0
+                )
+            }
+        }
+        transportManager.sendRemoteTvSleepCommand(safeMinutes)
+    }
+
+    fun toggleTvAmbientClock() {
+        val nextAmbient = !_uiState.value.tvAmbientClockActive
+        if (_uiState.value.isStreaming) {
+            pendingRemoteAmbientOverride = nextAmbient
+            pendingRemoteAmbientOverrideUntilMs = android.os.SystemClock.elapsedRealtime() + 1_200L
+            _uiState.update { it.copy(tvAmbientClockActive = nextAmbient) }
+        }
+        transportManager.sendRemoteTvAmbientCommand(nextAmbient)
+    }
+
+    suspend fun searchLyricsCandidates(queryOverride: String? = null): LrclibSearchResult =
+        lyricsRepository.searchCandidates(queryOverride)
+
+    fun selectLyricsCandidate(trackKey: String, candidate: LrclibSearchCandidate) {
+        lyricsRepository.applyManualCandidate(trackKey, candidate)
+    }
+
+    fun resetTvLanPairing() {
+        val state = _uiState.value
+        val selected = state.targets.getOrNull(state.selectedTargetIndex)
+        val (lanHost, _) = resolveConfiguredEndpoint(state)
+        val activeName = state.connectedReceiverName ?: selected?.name
+        transportManager.resetStoredPairingSecrets()
+        if (activeName != null || !lanHost.isNullOrBlank()) {
+            transportManager.resetStoredPairingSecrets(activeName, lanHost)
+        }
+        if (state.isStreaming && state.diagnostics.transportName.startsWith("LAN")) {
+            stopStreamingSession(getString(R.string.phone_status_pairing_reset))
+        } else {
+            _uiState.update { it.copy(statusBanner = getString(R.string.phone_status_pairing_reset)) }
+        }
+    }
+
+    private fun scheduleDebouncedProfileSync() {
+        debouncedProfileSyncJob?.cancel()
+        debouncedProfileSyncJob = serviceScope.launch {
+            delay(PROFILE_SLIDER_DEBOUNCE_MS)
+            val cur = _uiState.value
+            if (!cur.isStreaming) return@launch
+            sendProfileUpdateNow(cur)
         }
     }
 
@@ -1005,8 +1575,9 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
 
     fun setVolumeMode(mode: TvVolumeMode) {
         val updated = _uiState.updateAndGet { it.copy(volumeMode = mode) }
+        saveAudioSettings(updated)
         syncRemoteVolumeSession(updated)
-        sendCurrentVolumeToReceiver(updated)
+        sendVolumeModeToReceiver(updated)
     }
 
     fun setVolumePercent(percent: Int) {
@@ -1057,7 +1628,24 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
                 mode = state.volumeMode,
                 volumePercent = state.volumePercent,
                 muted = state.volumeMuted,
-                systemVolumeFixed = state.systemVolumeFixed
+                systemVolumeFixed = state.systemVolumeFixed,
+                applyVolumeLevel = true
+            )
+        )
+    }
+
+    private fun sendVolumeModeToReceiver(state: PhoneSenderUiState) {
+        if (!state.isStreaming) return
+        val rev = volumeSyncTracker.nextOutgoingRevision()
+        transportManager.sendVolumeControl(
+            VolumeControlPayload(
+                revision = rev,
+                origin = ProfileOrigin.SENDER,
+                mode = state.volumeMode,
+                volumePercent = state.volumePercent,
+                muted = state.volumeMuted,
+                systemVolumeFixed = state.systemVolumeFixed,
+                applyVolumeLevel = false
             )
         )
     }
@@ -1205,33 +1793,88 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
             )
         }
         if (next.isStreaming) {
-            val rev = profileTracker.nextOutgoingRevision()
-            transportManager.sendProfileUpdate(
-                ProfileUpdatePayload(
-                    revision = rev,
-                    origin = ProfileOrigin.SENDER,
-                    latencyProfile = next.latencyProfile,
-                    codec = targetCodec,
-                    bitrateKbps = next.bitrateKbps,
-                    eqPreset = next.eqPreset,
-                    nightModeDrcEnabled = next.nightModeDrcEnabled,
-                    loudnessEnabled = next.loudnessEnabled
-                )
-            )
+            sendProfileUpdateNow(next)
         }
     }
 
+    private fun sendProfileUpdateNow(state: PhoneSenderUiState) {
+        val isLan = state.diagnostics.transportName.startsWith("LAN")
+        val targetCodec = transportManager.activeCodecForTransport(isLan, state.latencyProfile, state.bitrateKbps)
+        val rev = profileTracker.nextOutgoingRevision()
+        transportManager.sendProfileUpdate(
+            ProfileUpdatePayload(
+                revision = rev,
+                origin = ProfileOrigin.SENDER,
+                latencyProfile = state.latencyProfile,
+                codec = targetCodec,
+                bitrateKbps = state.bitrateKbps,
+                eqPreset = state.eqPreset,
+                nightModeDrcEnabled = state.nightModeDrcEnabled,
+                loudnessEnabled = state.loudnessEnabled,
+                customEqEnabled = state.customEqEnabled,
+                customEqBandsDb = CustomEqSpec.normalizeBands(state.customEqBandsDb),
+                videoSyncOffsetMs = VideoSyncPolicy.clampOffsetMs(state.videoSyncOffsetMs),
+                monoEnabled = state.monoEnabled,
+                balance = StereoBalancePolicy.clamp(state.balance),
+                autoLevelerEnabled = state.autoLevelerEnabled
+            )
+        )
+    }
+
+    private fun currentTvProfileKey(
+        state: PhoneSenderUiState,
+        receiverNameOverride: String? = null,
+        lanIpOverride: String? = null
+    ): String? {
+        val selected = state.targets.getOrNull(state.selectedTargetIndex)
+        val (lanHost, lanPort) = resolveConfiguredEndpoint(state)
+        return PerTvProfileStore.stableKey(
+            btAddress = selected?.btAddress,
+            lanHost = lanIpOverride ?: lanHost,
+            lanPort = lanPort,
+            receiverName = receiverNameOverride ?: state.connectedReceiverName ?: selected?.name
+        )
+    }
+
     private fun saveAudioSettings(state: PhoneSenderUiState) {
+        val normalizedBands = CustomEqSpec.normalizeBands(state.customEqBandsDb)
+        val clampedOffset = VideoSyncPolicy.clampOffsetMs(state.videoSyncOffsetMs)
         prefs.edit()
             .putString("latency_profile", state.latencyProfile.name)
             .putInt("bitrate_kbps", state.bitrateKbps)
             .putString("eq_preset", state.eqPreset.name)
+            .putBoolean("custom_eq_enabled", state.customEqEnabled)
+            .putString("custom_eq_bands", normalizedBands.joinToString(","))
             .putBoolean("night_drc", state.nightModeDrcEnabled)
             .putBoolean("loudness", state.loudnessEnabled)
+            .putInt("video_sync_offset_ms", clampedOffset)
+            .putBoolean("mono_enabled", state.monoEnabled)
+            .putFloat("stereo_balance", StereoBalancePolicy.clamp(state.balance))
+            .putBoolean("auto_leveler", state.autoLevelerEnabled)
             .apply()
+        perTvProfileStore.saveProfile(
+            currentTvProfileKey(state),
+            PerTvProfileConfig(
+                latencyProfile = state.latencyProfile,
+                eqPreset = state.eqPreset,
+                customEqEnabled = state.customEqEnabled,
+                customEqBandsDb = normalizedBands,
+                nightModeDrcEnabled = state.nightModeDrcEnabled,
+                loudnessEnabled = state.loudnessEnabled,
+                videoSyncOffsetMs = clampedOffset,
+                tvVolumeMode = state.volumeMode,
+                monoEnabled = state.monoEnabled,
+                balance = StereoBalancePolicy.clamp(state.balance),
+                autoLevelerEnabled = state.autoLevelerEnabled
+            )
+        )
     }
 
     private fun loadSavedSettings() {
+        val rawBands = prefs.getString("custom_eq_bands", null)
+            ?.split(',')
+            ?.mapNotNull { it.trim().toFloatOrNull() }
+            .orEmpty()
         _uiState.update {
             it.copy(
                 manualLanIp = prefs.getString("manual_lan_ip", "").orEmpty(),
@@ -1248,12 +1891,26 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
                 eqPreset = runCatching {
                     EqPreset.valueOf(prefs.getString("eq_preset", EqPreset.ORIGINAL.name)!!)
                 }.getOrDefault(EqPreset.ORIGINAL),
+                customEqEnabled = prefs.getBoolean("custom_eq_enabled", false),
+                customEqBandsDb = CustomEqSpec.normalizeBands(rawBands),
                 nightModeDrcEnabled = prefs.getBoolean("night_drc", false),
                 loudnessEnabled = prefs.getBoolean("loudness", false),
+                videoSyncOffsetMs = VideoSyncPolicy.clampOffsetMs(prefs.getInt("video_sync_offset_ms", 0)),
+                monoEnabled = prefs.getBoolean("mono_enabled", false),
+                balance = StereoBalancePolicy.clamp(prefs.getFloat("stereo_balance", 0f)),
+                autoLevelerEnabled = prefs.getBoolean("auto_leveler", false),
                 pauseOnCallEnabled = prefs.getBoolean("pause_on_call", true),
                 autoDndEnabled = prefs.getBoolean("auto_dnd_enabled", false),
                 lyricsAutoFetchEnabled = prefs.getBoolean("lyrics_auto_fetch", true),
-                bgVolumeKeysEnabled = prefs.getBoolean("bg_volume_keys", false)
+                bgVolumeKeysEnabled = prefs.getBoolean("bg_volume_keys", false),
+                audioAppFilterMode = AudioAppFilterMode.fromNameOrNull(
+                    prefs.getString("audio_app_filter_mode", AudioAppFilterMode.ALL_MEDIA.name)
+                ) ?: AudioAppFilterMode.ALL_MEDIA,
+                audioAppFilterPackages = prefs.getStringSet("audio_app_filter_packages", emptySet())
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?.toSet()
+                    ?: emptySet()
             )
         }
         isBgVolumeKeysEnabledGlobal = _uiState.value.bgVolumeKeysEnabled
@@ -1266,7 +1923,30 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
         serviceScope.launch {
             setNsdDiscoveryActive(false)
             val isLan = transportName.startsWith("LAN")
-            val cur = _uiState.value
+            activeTransportIsLan = isLan
+            val initial = _uiState.value
+            val tvKey = currentTvProfileKey(initial, receiverNameOverride = receiverName, lanIpOverride = discoveredLanIp)
+            val savedForTv = perTvProfileStore.getProfile(tvKey)
+            val cur = if (savedForTv != null) {
+                _uiState.updateAndGet { latest ->
+                    latest.copy(
+                        latencyProfile = savedForTv.latencyProfile,
+                        eqPreset = savedForTv.eqPreset,
+                        customEqEnabled = savedForTv.customEqEnabled,
+                        customEqBandsDb = savedForTv.customEqBandsDb,
+                        nightModeDrcEnabled = savedForTv.nightModeDrcEnabled,
+                        loudnessEnabled = savedForTv.loudnessEnabled,
+                        videoSyncOffsetMs = savedForTv.videoSyncOffsetMs,
+                        monoEnabled = savedForTv.monoEnabled,
+                        balance = savedForTv.balance,
+                        autoLevelerEnabled = savedForTv.autoLevelerEnabled,
+                        volumeMode = savedForTv.tvVolumeMode
+                    )
+                }.also { saveAudioSettings(it) }
+            } else {
+                saveAudioSettings(initial)
+                initial
+            }
             if (cur.isStreaming) {
                 acquirePartialWakeLock()
             }
@@ -1300,9 +1980,18 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
                     bitrateKbps = cur.bitrateKbps,
                     eqPreset = cur.eqPreset,
                     nightModeDrcEnabled = cur.nightModeDrcEnabled,
-                    loudnessEnabled = cur.loudnessEnabled
+                    loudnessEnabled = cur.loudnessEnabled,
+                    customEqEnabled = cur.customEqEnabled,
+                    customEqBandsDb = CustomEqSpec.normalizeBands(cur.customEqBandsDb),
+                    videoSyncOffsetMs = VideoSyncPolicy.clampOffsetMs(cur.videoSyncOffsetMs),
+                    monoEnabled = cur.monoEnabled,
+                    balance = StereoBalancePolicy.clamp(cur.balance),
+                    autoLevelerEnabled = cur.autoLevelerEnabled
                 )
             )
+            if (savedForTv != null) {
+                sendVolumeModeToReceiver(cur)
+            }
             cur.nowPlaying?.let { np ->
                 val art = cur.artworkBytes ?: np.artworkHash?.let { artworkCacheByHash[it] }
                 transportManager.sendNowPlaying(np, art)
@@ -1325,7 +2014,15 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
             if (nextState.bgVolumeKeysEnabled) {
                 scheduleRemoteVolumePriorityRefresh(delayMs = 200L)
             }
+            activeReceiverNameGlobal = receiverName.takeIf { it.isNotBlank() }
+            if (!discoveredLanIp.isNullOrBlank()) {
+                activeReceiverHostGlobal = discoveredLanIp
+            }
+            if (!receiverName.isBlank()) {
+                prefs.edit().putString("last_tv_name", receiverName).apply()
+            }
             refreshNotification(nextState)
+            requestTileRefresh()
         }
     }
 
@@ -1360,8 +2057,22 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
                 cur.copy(
                     latencyProfile = update.latencyProfile,
                     eqPreset = update.eqPreset,
+                    customEqEnabled = update.customEqEnabled,
+                    customEqBandsDb = if (update.customEqBandsDb.isNotEmpty()) {
+                        CustomEqSpec.normalizeBands(update.customEqBandsDb)
+                    } else {
+                        cur.customEqBandsDb
+                    },
                     nightModeDrcEnabled = update.nightModeDrcEnabled,
                     loudnessEnabled = update.loudnessEnabled,
+                    monoEnabled = update.monoEnabled,
+                    balance = StereoBalancePolicy.clamp(update.balance),
+                    autoLevelerEnabled = update.autoLevelerEnabled,
+                    videoSyncOffsetMs = if (update.videoSyncOffsetMs != 0 || update.customEqEnabled) {
+                        VideoSyncPolicy.clampOffsetMs(update.videoSyncOffsetMs)
+                    } else {
+                        cur.videoSyncOffsetMs
+                    },
                     bitrateKbps = prefBitrate,
                     diagnostics = applyCodecDiagnostics(targetCodec, prefBitrate, cur.diagnostics)
                 )
@@ -1405,14 +2116,41 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
                     systemVolumeFixed = payload.systemVolumeFixed
                 )
             }
+            saveAudioSettings(next)
             syncRemoteVolumeSession(next)
         }
     }
 
     override fun onHeartbeatPong(rttMs: Long, stats: HeartbeatPayload) {
         serviceScope.launch {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val sleepOverride = pendingRemoteSleepOverrideMin
+            val keepSleepOverride = sleepOverride != null &&
+                now < pendingRemoteSleepOverrideUntilMs &&
+                stats.tvSleepTimerMinutes != sleepOverride
+            val effectiveSleepMin = if (keepSleepOverride) {
+                sleepOverride!!
+            } else {
+                pendingRemoteSleepOverrideMin = null
+                stats.tvSleepTimerMinutes
+            }
+            val effectiveSleepRemSec = if (keepSleepOverride) {
+                if (sleepOverride!! > 0) sleepOverride * 60 else 0
+            } else {
+                stats.tvSleepRemainingSec
+            }
+            val ambientOverride = pendingRemoteAmbientOverride
+            val effectiveAmbient = if (ambientOverride != null && now < pendingRemoteAmbientOverrideUntilMs && stats.tvAmbientClockActive != ambientOverride) {
+                ambientOverride
+            } else {
+                pendingRemoteAmbientOverride = null
+                stats.tvAmbientClockActive
+            }
             _uiState.update {
                 it.copy(
+                    tvAmbientClockActive = effectiveAmbient,
+                    tvSleepTimerMinutes = effectiveSleepMin,
+                    tvSleepRemainingSec = effectiveSleepRemSec,
                     diagnostics = it.diagnostics.copy(
                         rttMs = rttMs,
                         receiverBufferMs = stats.jitterBufferMs,
@@ -1454,7 +2192,7 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
             discoveredLanReceivers = list
             serviceScope.launch {
                 _uiState.update { cur ->
-                    cur.copy(targets = BtTargetSelector.mergeLanDiscovery(cur.targets, list))
+                    cur.copy(targets = BtTargetSelector.mergeLanDiscovery(cur.targets, list + qrConnectedReceivers))
                 }
             }
         }.also {
@@ -1545,11 +2283,22 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
     }
 
     private fun syncWifiLockForProfile(profile: LatencyProfile) {
-        if (streamingLocksActive && profile == LatencyProfile.VIDEO) {
+        if (streamingLocksActive && activeTransportIsLan) {
+            val desiredMode = wifiLockModeForProfile(profile, Build.VERSION.SDK_INT)
+            if (wifiLock != null && activeWifiLockMode != desiredMode) {
+                runCatching {
+                    if (wifiLock?.isHeld == true) wifiLock?.release()
+                }
+                wifiLock = null
+                activeWifiLockMode = null
+            }
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                wifiLock = wm?.createWifiLock(wifiLockModeForApi(Build.VERSION.SDK_INT), "WaveBridgeSender::WifiLock")?.apply {
+                wifiLock = wm?.createWifiLock(desiredMode, "WaveBridgeSender::WifiLock")?.apply {
                     setReferenceCounted(false)
+                }
+                if (wifiLock != null) {
+                    activeWifiLockMode = desiredMode
                 }
             }
             if (wifiLock?.isHeld == false) {
@@ -1564,6 +2313,7 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
 
     private fun releasePartialWakeLock() {
         streamingLocksActive = false
+        activeTransportIsLan = false
         runCatching {
             if (partialWakeLock?.isHeld == true) partialWakeLock?.release()
         }
@@ -1625,9 +2375,14 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
             remoteVolumeSession.release()
         }
         runCatching {
-            shizukuAudioService?.stopCapture()
-            shizukuAudioService?.destroy()
+            shizukuAudioService?.let { svc ->
+                shizukuMuteSafetyGuard.runBlockingSafetyNet(waitBeforeUnmuteOnStranded = false) {
+                    svc.stopCapture()
+                    svc.destroy()
+                }
+            }
         }
+        shizukuMuteSafetyGuard.restoreSafetySnapshotsIfStranded("onDestroy")
         shizukuAudioService = null
         shizukuServiceArgs?.let { args ->
             runCatching { Shizuku.unbindUserService(args, shizukuConn, true) }
@@ -1647,8 +2402,11 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
     )
 
     companion object {
-        const val SHIZUKU_USER_SERVICE_VERSION: Int = 4
+        const val SHIZUKU_USER_SERVICE_VERSION: Int = 8
         @Volatile var isStreamingGlobal: Boolean = false
+        @Volatile var activeReceiverNameGlobal: String? = null
+        @Volatile var activeReceiverHostGlobal: String? = null
+        @Volatile var activeReceiverBtAddrGlobal: String? = null
         @Volatile var isBgVolumeKeysEnabledGlobal: Boolean = false
         @Volatile private var activeInstanceRef: WeakReference<SenderForegroundService>? = null
         const val ACTION_START_MEDIA_PROJECTION = "com.ilya.tvstream.sender.START_MP"
@@ -1659,6 +2417,17 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
         const val EXTRA_RESULT_DATA = "result_data"
         private const val CHANNEL_ID = "wavebridge_sender_channel"
         private const val NOTIFICATION_ID = 2001
+        private const val PROFILE_SLIDER_DEBOUNCE_MS = 70L
+
+        suspend fun installApkViaShizuku(apkFd: ParcelFileDescriptor, sizeBytes: Long): String? {
+            val svc = activeInstanceRef?.get() ?: return "Service inactive"
+            val shizuku = svc.ensureShizukuUserService() ?: return "Shizuku service unavailable"
+            return runCatching {
+                shizuku.installApkStream(apkFd, sizeBytes)
+            }.getOrElse { t ->
+                t.message ?: "Shizuku install IPC error"
+            }
+        }
 
         fun dispatchGlobalTvVolumeStep(deltaPercent: Int): Boolean {
             val svc = activeInstanceRef?.get() ?: return false
@@ -1703,6 +2472,13 @@ class SenderForegroundService : Service(), PhoneTransportCallbacks {
                 WifiManager.WIFI_MODE_FULL_LOW_LATENCY
             } else {
                 WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+
+        @Suppress("DEPRECATION")
+        fun wifiLockModeForProfile(profile: LatencyProfile, sdkInt: Int): Int =
+            when (profile) {
+                LatencyProfile.MUSIC -> WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                LatencyProfile.VIDEO -> wifiLockModeForApi(sdkInt)
             }
 
         internal fun computeShizukuMmapHint(

@@ -9,4 +9,7 @@ interface IShizukuAudioService {
     void stopCapture();
     void destroy();
     boolean dispatchMediaCommand(in Token token, String targetPackage, String sessionTag, String actionName, long seekPositionMs);
+    String installApkStream(in ParcelFileDescriptor apkFd, long sizeBytes);
+    String grantWaveBridgePermissions(IBinder clientToken);
+    String startCaptureLoopbackFiltered(int sampleRateHz, in ParcelFileDescriptor writeFd, IBinder deathToken, int filterMode, in int[] targetUids);
 }

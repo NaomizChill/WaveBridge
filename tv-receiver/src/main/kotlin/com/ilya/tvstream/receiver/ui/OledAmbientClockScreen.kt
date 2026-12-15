@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import com.ilya.tvstream.receiver.R
+import com.ilya.tvstream.shared.protocol.SourcePlatform
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -68,8 +69,10 @@ fun OledAmbientClockScreen(
     artist: String?,
     connectedDeviceName: String?,
     artworkBitmap: ImageBitmap?,
-    onWake: () -> Unit
+    onWake: () -> Unit,
+    sourcePlatform: String = SourcePlatform.ANDROID
 ) {
+    val sourceUi = remember(sourcePlatform) { TvSourceDeviceUi.resolve(sourcePlatform) }
     BackHandler { onWake() }
     val wakeFocus = remember { FocusRequester() }
     var quadrant by remember { mutableIntStateOf(0) }
@@ -140,12 +143,13 @@ fun OledAmbientClockScreen(
                 Spacer(modifier = Modifier.width(16.dp))
                 Column {
                     Text(
-                        text = title?.ifBlank { null } ?: stringResource(R.string.tv_ambient_title_fallback),
+                        text = title?.ifBlank { null } ?: stringResource(sourceUi.ambientTitleFallbackRes),
                         color = Color(0xFFE4E4E7),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold
                     )
-                    val deviceLabel = connectedDeviceName ?: stringResource(R.string.tv_phone_fallback_name)
+                    val deviceLabel = connectedDeviceName?.takeIf { it.isNotBlank() }
+                        ?: stringResource(sourceUi.fallbackDeviceNameRes)
                     val sub = artist?.takeIf { it.isNotBlank() }?.let { artistName ->
                         "$artistName • $deviceLabel"
                     } ?: "$deviceLabel • WaveBridge"

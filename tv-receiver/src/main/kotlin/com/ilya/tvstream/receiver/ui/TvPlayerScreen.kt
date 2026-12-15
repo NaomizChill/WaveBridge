@@ -1,7 +1,6 @@
 package com.ilya.tvstream.receiver.ui
 
 import android.os.SystemClock
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -16,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -23,7 +23,6 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
@@ -52,7 +51,6 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -73,15 +71,16 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -91,15 +90,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -114,11 +118,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ilya.tvstream.receiver.service.TvDiagnosticsUi
 import androidx.compose.ui.res.stringResource
 import com.ilya.tvstream.receiver.R
+import com.ilya.tvstream.receiver.service.LyricsFontSize
 import com.ilya.tvstream.receiver.service.TvReceiverUiState
 import com.ilya.tvstream.shared.lyrics.LrcParser
 import com.ilya.tvstream.shared.protocol.EqPreset
@@ -132,10 +138,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -149,7 +158,9 @@ internal var tvTimelineRecompositionCountForTest: Int = 0
 internal var tvTransportRecompositionCountForTest: Int = 0
 internal var tvStatusChipsRecompositionCountForTest: Int = 0
 internal var tvLyricsPanelRecompositionCountForTest: Int = 0
+internal var tvLyricsItemScopeRecompositionCountForTest: Int = 0
 internal var tvSyncedRowRecompositionCountForTest: Int = 0
+internal var tvPlainRowRecompositionCountForTest: Int = 0
 
 @Composable
 fun TvPlayerScreen(
@@ -170,13 +181,14 @@ fun TvPlayerScreen(
     playFocusRequester: FocusRequester,
     shouldRequestFocus: Boolean,
     spectrumBarsProvider: (() -> List<Float>)? = null,
+    audioDelayMsProvider: (() -> Long)? = null,
     elapsedClockMs: () -> Long = SystemClock::elapsedRealtime
 ) {
     val np = state.nowPlaying
     val isPlaying = np?.isPlaying ?: true
     val mediaKind = np?.mediaKind ?: MediaKind.MUSIC
     val canSeek = (np?.durationMs ?: 0L) > 0L && np?.supportsSeek == true
-    var showLyrics by remember { mutableStateOf(false) }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
     var isLyricsPanelFocused by remember { mutableStateOf(false) }
     LaunchedEffect(showLyrics) {
         if (!showLyrics) isLyricsPanelFocused = false
@@ -184,7 +196,7 @@ fun TvPlayerScreen(
     val seekFocusRequester = remember { FocusRequester() }
     val previousFocusRequester = remember { FocusRequester() }
     val lyricsFocusRequester = remember { FocusRequester() }
-    val lyricsEntryFocusRequester = remember { FocusRequester() }
+    val lyricsEntryResolverRef = remember { arrayOfNulls<() -> FocusRequester?>(1) }
     val canFocusLyricsList = remember(state.lyrics, np) {
         val candidate = state.lyrics?.takeIf { candidate ->
             np != null && LrcParser.isTrackMatch(candidate.trackKey, np)
@@ -195,16 +207,31 @@ fun TvPlayerScreen(
             else -> false
         }
     }
-    val audioDelayMs = remember(
-        state.diagnostics.jitterBufferMs,
-        state.diagnostics.audioTrackLatencyMs,
-        state.diagnostics.rttMs
-    ) {
-        LrcParser.computeAudioOutputDelayMs(
-            jitterBufferMs = state.diagnostics.jitterBufferMs,
-            audioTrackLatencyMs = state.diagnostics.audioTrackLatencyMs,
-            rttMs = state.diagnostics.rttMs
-        )
+    val lyricsEntryTargetProvider: (() -> FocusRequester?)? = remember(showLyrics, canFocusLyricsList) {
+        if (showLyrics && canFocusLyricsList) {
+            { lyricsEntryResolverRef[0]?.invoke() }
+        } else {
+            null
+        }
+    }
+    val audioDelayMs = if (audioDelayMsProvider != null) {
+        0L
+    } else {
+        remember(
+            state.diagnostics.jitterBufferMs,
+            state.diagnostics.audioTrackLatencyMs,
+            state.diagnostics.rttMs
+        ) {
+            LrcParser.computeAudioOutputDelayMs(
+                jitterBufferMs = state.diagnostics.jitterBufferMs,
+                audioTrackLatencyMs = state.diagnostics.audioTrackLatencyMs,
+                rttMs = state.diagnostics.rttMs
+            )
+        }
+    }
+
+    val sourceUi = remember(state.connectedSourcePlatform) {
+        TvSourceDeviceUi.resolve(state.connectedSourcePlatform)
     }
 
     var prevPalette by remember { mutableStateOf(palette) }
@@ -298,14 +325,71 @@ fun TvPlayerScreen(
                     end = endOffset
                 )
                 val samePalette = prevPalette == activePalette
+                // Pre-bake gradient onto a low-res 320x180 texture so 60fps frames sample 1 textured quad
+                // instead of evaluating a 3-stop sRGB gradient shader over 2M pixels on Mali-G31.
+                fun bakeBackdrop(
+                    primaryGlow: Color,
+                    secondaryGlow: Color
+                ): ImageBitmap? = runCatching {
+                    val gw = 320
+                    val gh = 180
+                    val scaledBrush = Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0.0f to primaryGlow.copy(alpha = primaryAlpha).compositeOver(baseColor),
+                            0.42f to secondaryGlow.copy(alpha = secondaryAlpha).compositeOver(baseColor),
+                            0.88f to baseColor
+                        ),
+                        start = Offset(0f, gh * 0.06f),
+                        end = Offset(gw * 0.86f, gh * 0.96f)
+                    )
+                    ImageBitmap(gw, gh, ImageBitmapConfig.Argb8888).also { bmp ->
+                        val canvas = Canvas(bmp)
+                        val paint = Paint()
+                        scaledBrush.applyTo(Size(gw.toFloat(), gh.toFloat()), paint, 1f)
+                        canvas.drawRect(0f, 0f, gw.toFloat(), gh.toFloat(), paint)
+                    }
+                }.getOrNull()
+                val toBackdrop = bakeBackdrop(activePalette.glowPrimary, activePalette.glowSecondary)
+                val fromBackdrop = if (samePalette) toBackdrop else bakeBackdrop(prevPalette.glowPrimary, prevPalette.glowSecondary)
+                val dstW = ceil(size.width).toInt().coerceAtLeast(1)
+                val dstH = ceil(size.height).toInt().coerceAtLeast(1)
+                val dstSize = IntSize(dstW, dstH)
                 onDrawBehind {
                     val t = paletteTransition.value.coerceIn(0f, 1f)
-                    when {
-                        samePalette || t >= 0.999f -> drawRect(toBrush)
-                        t <= 0.001f -> drawRect(fromBrush)
-                        else -> {
-                            drawRect(fromBrush)
-                            drawRect(brush = toBrush, alpha = t)
+                    if (toBackdrop != null && fromBackdrop != null) {
+                        when {
+                            samePalette || t >= 0.999f -> drawImage(
+                                image = toBackdrop,
+                                dstSize = dstSize,
+                                filterQuality = FilterQuality.Medium
+                            )
+                            t <= 0.001f -> drawImage(
+                                image = fromBackdrop,
+                                dstSize = dstSize,
+                                filterQuality = FilterQuality.Medium
+                            )
+                            else -> {
+                                drawImage(
+                                    image = fromBackdrop,
+                                    dstSize = dstSize,
+                                    filterQuality = FilterQuality.Medium
+                                )
+                                drawImage(
+                                    image = toBackdrop,
+                                    dstSize = dstSize,
+                                    alpha = t,
+                                    filterQuality = FilterQuality.Medium
+                                )
+                            }
+                        }
+                    } else {
+                        when {
+                            samePalette || t >= 0.999f -> drawRect(toBrush)
+                            t <= 0.001f -> drawRect(fromBrush)
+                            else -> {
+                                drawRect(fromBrush)
+                                drawRect(brush = toBrush, alpha = t)
+                            }
                         }
                     }
                 }
@@ -325,13 +409,17 @@ fun TvPlayerScreen(
                     canSeek = canSeek,
                     isAmbient = state.isAmbientClock,
                     audioDelayMs = audioDelayMs,
+                    audioDelayProvider = audioDelayMsProvider,
                     lyricsOffsetMs = state.lyricsOffsetMs,
+                    lyricsFontSize = state.lyricsFontSize,
                     accentState = accentState,
                     onSeekTo = onSeekTo,
                     onAdjustOffsetMs = onAdjustLyricsOffsetMs,
                     onResetOffsetMs = onResetLyricsOffsetMs,
-                    listEntryFocusRequester = lyricsEntryFocusRequester,
+                    elapsedClockMs = elapsedClockMs,
+                    entryRequesterRef = lyricsEntryResolverRef,
                     previousFocusRequester = previousFocusRequester,
+                    sourceUi = sourceUi,
                     modifier = Modifier
                         .weight(0.365f)
                         .fillMaxHeight()
@@ -348,6 +436,7 @@ fun TvPlayerScreen(
                     artworkBitmap = artworkBitmap,
                     connectedDeviceName = state.connectedDeviceName,
                     appLabel = np?.appLabel,
+                    sourceUi = sourceUi,
                     modifier = Modifier
                         .weight(0.36f)
                         .fillMaxHeight()
@@ -374,7 +463,8 @@ fun TvPlayerScreen(
                 TrackMetadataPanel(
                     title = np?.title,
                     artist = np?.artist,
-                    album = np?.album
+                    album = np?.album,
+                    sourceUi = sourceUi
                 )
 
                 Spacer(modifier = Modifier.height(22.dp))
@@ -411,7 +501,7 @@ fun TvPlayerScreen(
                     previousFocusRequester = previousFocusRequester,
                     seekFocusRequester = seekFocusRequester,
                     lyricsFocusRequester = lyricsFocusRequester,
-                    lyricsEntryFocusRequester = if (showLyrics && canFocusLyricsList) lyricsEntryFocusRequester else null,
+                    lyricsEntryTargetProvider = lyricsEntryTargetProvider,
                     onPrevious = onPrevious,
                     onTogglePlayPause = onTogglePlayPause,
                     onNext = onNext,
@@ -419,13 +509,15 @@ fun TvPlayerScreen(
                     onEnableAmbient = onEnableAmbient,
                     onReturnAudioToPhone = onReturnAudioToPhone,
                     onToggleLyrics = { showLyrics = !showLyrics },
-                    onOpenDrawer = onOpenDrawer
+                    onOpenDrawer = onOpenDrawer,
+                    sourceUi = sourceUi
                 )
 
                 Spacer(modifier = Modifier.height(18.dp))
 
                 StatusChipsRow(
                     eqPreset = state.eqPreset,
+                    customEqEnabled = state.customEqEnabled,
                     latencyProfile = state.latencyProfile,
                     targetBufferMs = state.diagnostics.targetBufferMs,
                     toslinkKeepAliveEnabled = state.toslinkKeepAliveEnabled,
@@ -445,13 +537,17 @@ private fun TvLyricsPanel(
     canSeek: Boolean,
     isAmbient: Boolean,
     audioDelayMs: Long,
+    audioDelayProvider: (() -> Long)? = null,
     lyricsOffsetMs: Long,
+    lyricsFontSize: LyricsFontSize = LyricsFontSize.NORMAL,
     accentState: State<Color>,
     onSeekTo: (Long) -> Unit,
     onAdjustOffsetMs: (Long) -> Unit,
     onResetOffsetMs: () -> Unit,
-    listEntryFocusRequester: FocusRequester = remember { FocusRequester() },
+    elapsedClockMs: () -> Long = SystemClock::elapsedRealtime,
+    entryRequesterRef: Array<(() -> FocusRequester?)?> = remember { arrayOfNulls(1) },
     previousFocusRequester: FocusRequester = remember { FocusRequester() },
+    sourceUi: SourceDevicePresentation = TvSourceDeviceUi.resolve(null),
     modifier: Modifier = Modifier
 ) {
     SideEffect { tvLyricsPanelRecompositionCountForTest++ }
@@ -462,42 +558,81 @@ private fun TvLyricsPanel(
     val trackKey = matchedLyrics?.trackKey ?: ""
     val latestNowPlaying = rememberUpdatedState(nowPlaying)
     val latestAudioDelay = rememberUpdatedState(audioDelayMs)
+    val latestAudioDelayProvider = rememberUpdatedState(audioDelayProvider)
     val latestOffsetMs = rememberUpdatedState(lyricsOffsetMs)
     val syncedLines = if (matchedLyrics?.status == LyricsStatus.SYNCED) matchedLyrics.lines else emptyList()
-    var lyricsClockMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    val shouldTick = syncedLines.isNotEmpty() && isPlaying && !isAmbient
-
-    LaunchedEffect(shouldTick, matchedLyrics?.trackKey, nowPlaying?.updatedAtRealtimeMs, nowPlaying?.positionMs) {
-        lyricsClockMs = SystemClock.elapsedRealtime()
-        if (!shouldTick) return@LaunchedEffect
-        while (isActive) {
-            delay(100L)
-            lyricsClockMs = SystemClock.elapsedRealtime()
+    val plainLines = remember(matchedLyrics?.status, matchedLyrics?.plainText) {
+        if (matchedLyrics?.status == LyricsStatus.PLAIN) {
+            matchedLyrics.plainText.orEmpty().lines().filter { it.isNotBlank() }
+        } else {
+            emptyList()
         }
     }
+    val latestSyncedLines = rememberUpdatedState(syncedLines)
+    val latestPlainLines = rememberUpdatedState(plainLines)
+    val latestLyricsStatus = rememberUpdatedState(matchedLyrics?.status)
+    val shouldTick = syncedLines.isNotEmpty() && isPlaying && !isAmbient
 
-    val activeLineIndex by remember(syncedLines) {
-        derivedStateOf {
-            val cur = latestNowPlaying.value ?: return@derivedStateOf -1
-            val elapsed = if (cur.updatedAtRealtimeMs > 0L) {
-                (lyricsClockMs - cur.updatedAtRealtimeMs).coerceAtLeast(0L)
-            } else {
-                0L
-            }
-            val posMs = TvPlaybackFormatter.interpolatedPositionMs(
-                positionMs = cur.positionMs,
-                durationMs = cur.durationMs,
-                playbackSpeed = cur.playbackSpeed,
-                isPlaying = cur.isPlaying,
-                elapsedDeltaMs = elapsed
-            )
-            LrcParser.findActiveLineIndex(
-                lines = syncedLines,
-                positionMs = posMs,
-                audioDelayMs = latestAudioDelay.value,
-                manualOffsetMs = latestOffsetMs.value
-            )
+    fun computeActiveLineIndex(clockMs: Long = elapsedClockMs()): Int {
+        val lines = latestSyncedLines.value
+        if (lines.isEmpty()) return -1
+        val cur = latestNowPlaying.value ?: return -1
+        val elapsed = if (cur.updatedAtRealtimeMs > 0L) {
+            (clockMs - cur.updatedAtRealtimeMs).coerceAtLeast(0L)
+        } else {
+            0L
         }
+        val posMs = TvPlaybackFormatter.interpolatedPositionMs(
+            positionMs = cur.positionMs,
+            durationMs = cur.durationMs,
+            playbackSpeed = cur.playbackSpeed,
+            isPlaying = cur.isPlaying,
+            elapsedDeltaMs = elapsed
+        )
+        return LrcParser.findActiveLineIndex(
+            lines = lines,
+            positionMs = posMs,
+            audioDelayMs = latestAudioDelayProvider.value?.invoke() ?: latestAudioDelay.value,
+            manualOffsetMs = latestOffsetMs.value
+        )
+    }
+
+    var activeLineIndex by remember(trackKey, matchedLyrics?.status) {
+        mutableIntStateOf(
+            Snapshot.withoutReadObservation { computeActiveLineIndex() }
+        )
+    }
+
+    LaunchedEffect(
+        shouldTick,
+        trackKey,
+        matchedLyrics?.status,
+        syncedLines,
+        nowPlaying,
+        lyricsOffsetMs,
+        audioDelayMs
+    ) {
+        fun refreshActiveLine() {
+            val next = computeActiveLineIndex(elapsedClockMs())
+            if (next != activeLineIndex) {
+                activeLineIndex = next
+            }
+        }
+        refreshActiveLine()
+        val audioDelayCollector = launch {
+            snapshotFlow {
+                latestAudioDelayProvider.value?.invoke() ?: latestAudioDelay.value
+            }.distinctUntilChanged().collect {
+                refreshActiveLine()
+            }
+        }
+        if (shouldTick) {
+            while (isActive) {
+                delay(100L)
+                refreshActiveLine()
+            }
+        }
+        audioDelayCollector.join()
     }
 
     val listState = rememberLazyListState()
@@ -509,26 +644,118 @@ private fun TvLyricsPanel(
     var targetRowComposedSeq by remember(trackKey, matchedLyrics?.status) { mutableIntStateOf(0) }
     var listHasFocus by remember { mutableStateOf(false) }
     var focusedRowIndex by remember(trackKey, matchedLyrics?.status) { mutableIntStateOf(-1) }
-    val rowFocusRequesters = remember(trackKey, matchedLyrics?.status) { mutableMapOf<Int, FocusRequester>() }
+    val latestActiveLineIndex = rememberUpdatedState(activeLineIndex)
+    val rowFocusRequesters = remember { mutableMapOf<Int, FocusRequester>() }
+    val latestRowFocusRequesters = rememberUpdatedState(rowFocusRequesters)
     val listHoldFocusRequester = remember { FocusRequester() }
     val offsetMinusFocusRequester = remember { FocusRequester() }
     val offsetResetFocusRequester = remember { FocusRequester() }
     val offsetPlusFocusRequester = remember { FocusRequester() }
     var lastFocusedOffsetChipRequester by remember { mutableStateOf(offsetMinusFocusRequester) }
+    val handlingEntryFocusRedirect = remember { booleanArrayOf(false) }
+
+    fun resolveEntryTargetIndex(): Int {
+        val layoutInfo = listState.layoutInfo
+        val visible = layoutInfo.visibleItemsInfo
+        val usableEnd = (layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding).coerceAtLeast(1)
+        val firstCleanVisible = visible.firstOrNull { item ->
+            item.offset >= 0 && (item.offset + item.size) <= usableEnd
+        }?.index
+            ?: visible.firstOrNull { item ->
+                item.offset >= 0 && item.offset < layoutInfo.viewportEndOffset
+            }?.index
+            ?: visible.firstOrNull { item ->
+                item.offset + item.size > 0 && item.offset < layoutInfo.viewportEndOffset
+            }?.index
+            ?: visible.firstOrNull()?.index
+            ?: 0
+
+        val currentSynced = latestSyncedLines.value
+        val currentPlain = latestPlainLines.value
+        return when (latestLyricsStatus.value) {
+            LyricsStatus.SYNCED -> {
+                if (currentSynced.isEmpty()) {
+                    -1
+                } else if (visible.isEmpty()) {
+                    listState.firstVisibleItemIndex.coerceIn(0, currentSynced.lastIndex)
+                } else {
+                    val active = latestActiveLineIndex.value
+                    val activeVisible = active >= 0 && visible.any { item ->
+                        item.index == active &&
+                            item.offset >= 0 &&
+                            item.offset < usableEnd &&
+                            ((item.offset + item.size) <= usableEnd || item.size >= usableEnd)
+                    }
+                    if (activeVisible) active else firstCleanVisible.coerceIn(0, currentSynced.lastIndex)
+                }
+            }
+            LyricsStatus.PLAIN -> {
+                if (currentPlain.isEmpty()) {
+                    -1
+                } else if (visible.isEmpty()) {
+                    listState.firstVisibleItemIndex.coerceIn(0, currentPlain.lastIndex)
+                } else {
+                    firstCleanVisible.coerceIn(0, currentPlain.lastIndex)
+                }
+            }
+            else -> -1
+        }
+    }
+
+    fun resolveEntryRowRequester(): FocusRequester? {
+        val requesters = latestRowFocusRequesters.value
+        val targetIdx = resolveEntryTargetIndex()
+        val directReq = targetIdx.takeIf { it >= 0 }?.let { requesters[it] }
+        if (directReq != null) return directReq
+        return listState.layoutInfo.visibleItemsInfo
+            .asSequence()
+            .mapNotNull { requesters[it.index] }
+            .firstOrNull()
+    }
+
+    DisposableEffect(entryRequesterRef, trackKey, matchedLyrics?.status) {
+        val provider: () -> FocusRequester? = { resolveEntryRowRequester() }
+        entryRequesterRef[0] = provider
+        onDispose {
+            if (entryRequesterRef[0] === provider) {
+                entryRequesterRef[0] = null
+            }
+        }
+    }
+
+    fun requestEntryRowFocus(): Boolean {
+        if (handlingEntryFocusRedirect[0]) return false
+        handlingEntryFocusRedirect[0] = true
+        try {
+            val targetReq = resolveEntryRowRequester() ?: return false
+            if (runCatching { targetReq.requestFocus() }.getOrDefault(false)) {
+                return true
+            }
+            val requesters = latestRowFocusRequesters.value
+            val anyVisibleReq = listState.layoutInfo.visibleItemsInfo
+                .asSequence()
+                .mapNotNull { requesters[it.index] }
+                .firstOrNull { it !== targetReq }
+            return anyVisibleReq != null && runCatching { anyVisibleReq.requestFocus() }.getOrDefault(false)
+        } finally {
+            handlingEntryFocusRedirect[0] = false
+        }
+    }
 
     fun clearPendingAutoFocusSafely(preferredIndex: Int = -1) {
         val wasHoldFocused = listHasFocus && focusedRowIndex < 0 && pendingAutoFocusIndex >= 0
         pendingAutoFocusIndex = -1
         if (wasHoldFocused) {
-            val directReq = preferredIndex.takeIf { it >= 0 }?.let { rowFocusRequesters[it] }
-            if (directReq != null && runCatching { directReq.requestFocus() }.isSuccess) {
+            val requesters = latestRowFocusRequesters.value
+            val directReq = preferredIndex.takeIf { it >= 0 }?.let { requesters[it] }
+            if (directReq != null && runCatching { directReq.requestFocus() }.getOrDefault(false)) {
                 return
             }
             val anyVisibleReq = listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { rowFocusRequesters[it.index] != null }
-                ?.let { rowFocusRequesters[it.index] }
-            if (anyVisibleReq == null || !runCatching { anyVisibleReq.requestFocus() }.isSuccess) {
-                runCatching { listEntryFocusRequester.requestFocus() }
+                .firstOrNull { requesters[it.index] != null }
+                ?.let { requesters[it.index] }
+            if (anyVisibleReq == null || !runCatching { anyVisibleReq.requestFocus() }.getOrDefault(false)) {
+                requestEntryRowFocus()
             }
         }
     }
@@ -549,39 +776,54 @@ private fun TvLyricsPanel(
         }
     }
 
-    LaunchedEffect(browseActivitySeq, trackKey) {
-        if (browseActivitySeq > 0) {
-            manualBrowsePaused = true
-            delay(4_500L)
-            manualBrowsePaused = false
-            browseActivitySeq = 0
-        } else if (pendingSeekTargetIndex < 0) {
-            manualBrowsePaused = false
-        }
+    LaunchedEffect(trackKey) {
+        snapshotFlow { browseActivitySeq }
+            .collectLatest { seq ->
+                if (seq > 0) {
+                    manualBrowsePaused = true
+                    delay(4_500L)
+                    manualBrowsePaused = false
+                    browseActivitySeq = 0
+                } else if (pendingSeekTargetIndex < 0) {
+                    manualBrowsePaused = false
+                }
+            }
     }
 
-    LaunchedEffect(pendingSeekTargetIndex, trackKey) {
-        if (pendingSeekTargetIndex >= 0) {
-            delay(900L)
-            pendingSeekTargetIndex = -1
-            manualBrowsePaused = false
-            browseActivitySeq = 0
-        }
+    LaunchedEffect(trackKey) {
+        snapshotFlow { pendingSeekTargetIndex }
+            .collectLatest { seekTarget ->
+                if (seekTarget >= 0) {
+                    delay(900L)
+                    pendingSeekTargetIndex = -1
+                    manualBrowsePaused = false
+                    browseActivitySeq = 0
+                }
+            }
     }
 
-    LaunchedEffect(activeLineIndex, focusedRowIndex, manualBrowsePaused, pendingSeekTargetIndex, trackKey) {
-        val seekTarget = pendingSeekTargetIndex
-        if (seekTarget >= 0) {
-            if (activeLineIndex == seekTarget) {
-                pendingSeekTargetIndex = -1
+    LaunchedEffect(trackKey) {
+        snapshotFlow {
+            LyricsAutoResumeSnapshot(
+                activeLineIndex = activeLineIndex,
+                focusedRowIndex = focusedRowIndex,
+                manualBrowsePaused = manualBrowsePaused,
+                pendingSeekTargetIndex = pendingSeekTargetIndex
+            )
+        }.collect { snap ->
+            val seekTarget = snap.pendingSeekTargetIndex
+            if (seekTarget >= 0) {
+                if (snap.activeLineIndex == seekTarget) {
+                    pendingSeekTargetIndex = -1
+                    manualBrowsePaused = false
+                    browseActivitySeq = 0
+                }
+                return@collect
+            }
+            if (snap.manualBrowsePaused && snap.activeLineIndex >= 0 && snap.focusedRowIndex == snap.activeLineIndex) {
                 manualBrowsePaused = false
                 browseActivitySeq = 0
             }
-            return@LaunchedEffect
-        }
-        if (manualBrowsePaused && activeLineIndex >= 0 && focusedRowIndex == activeLineIndex) {
-            manualBrowsePaused = false
-            browseActivitySeq = 0
         }
     }
 
@@ -596,25 +838,20 @@ private fun TvLyricsPanel(
             }
     }
 
-    LaunchedEffect(pendingAutoFocusIndex, targetRowComposedSeq, manualBrowsePaused) {
-        val target = pendingAutoFocusIndex
-        if (target >= 0 && !manualBrowsePaused) {
-            val req = rowFocusRequesters[target]
-            if (req != null) {
-                withFrameNanos {}
-                if (pendingAutoFocusIndex == target && !manualBrowsePaused) {
-                    runCatching { req.requestFocus() }
-                    pendingAutoFocusIndex = -1
+    LaunchedEffect(trackKey, matchedLyrics?.status) {
+        snapshotFlow {
+            Triple(pendingAutoFocusIndex, targetRowComposedSeq, manualBrowsePaused)
+        }.collectLatest { (target, _, paused) ->
+            if (target >= 0 && !paused) {
+                val req = rowFocusRequesters[target]
+                if (req != null) {
+                    withFrameNanos {}
+                    if (pendingAutoFocusIndex == target && !manualBrowsePaused) {
+                        runCatching { req.requestFocus() }
+                        pendingAutoFocusIndex = -1
+                    }
                 }
             }
-        }
-    }
-
-    val plainLines = remember(matchedLyrics?.status, matchedLyrics?.plainText) {
-        if (matchedLyrics?.status == LyricsStatus.PLAIN) {
-            matchedLyrics.plainText.orEmpty().lines().filter { it.isNotBlank() }
-        } else {
-            emptyList()
         }
     }
 
@@ -902,101 +1139,64 @@ private fun TvLyricsPanel(
         }
     }
 
-    val entryTargetIndex by remember(syncedLines.size, plainLines.size, matchedLyrics?.status) {
-        derivedStateOf {
-            val layoutInfo = listState.layoutInfo
-            val visible = layoutInfo.visibleItemsInfo
-            val usableEnd = (layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding).coerceAtLeast(1)
-            val firstCleanVisible = visible.firstOrNull { item ->
-                item.offset >= 0 && (item.offset + item.size) <= usableEnd
-            }?.index
-                ?: visible.firstOrNull { item ->
-                    item.offset >= 0 && item.offset < layoutInfo.viewportEndOffset
-                }?.index
-                ?: visible.firstOrNull { item ->
-                    item.offset + item.size > 0 && item.offset < layoutInfo.viewportEndOffset
-                }?.index
-                ?: visible.firstOrNull()?.index
-                ?: 0
-
-            when (matchedLyrics?.status) {
-                LyricsStatus.SYNCED -> {
-                    if (syncedLines.isEmpty()) {
-                        -1
-                    } else if (visible.isEmpty()) {
-                        listState.firstVisibleItemIndex.coerceIn(0, syncedLines.lastIndex)
-                    } else {
-                        val active = activeLineIndex
-                        val activeVisible = active >= 0 && visible.any { item ->
-                            item.index == active &&
-                                item.offset >= 0 &&
-                                item.offset < usableEnd &&
-                                ((item.offset + item.size) <= usableEnd || item.size >= usableEnd)
-                        }
-                        if (activeVisible) active else firstCleanVisible.coerceIn(0, syncedLines.lastIndex)
-                    }
-                }
-                LyricsStatus.PLAIN -> {
-                    if (plainLines.isEmpty()) {
-                        -1
-                    } else if (visible.isEmpty()) {
-                        listState.firstVisibleItemIndex.coerceIn(0, plainLines.lastIndex)
-                    } else {
-                        firstCleanVisible.coerceIn(0, plainLines.lastIndex)
-                    }
-                }
-                else -> -1
-            }
-        }
-    }
     val canFocusSyncedList = matchedLyrics?.status == LyricsStatus.SYNCED && syncedLines.isNotEmpty()
 
-    val listContainerModifier = Modifier
-        .fillMaxSize()
-        .onFocusChanged { focusState ->
-            listHasFocus = focusState.hasFocus
-            if (!focusState.hasFocus) {
-                focusedRowIndex = -1
-            }
-        }
-        .onPreviewKeyEvent { ev ->
-            val isNavKey = ev.type == KeyEventType.KeyDown &&
-                (ev.key == Key.DirectionUp ||
-                    ev.key == Key.DirectionDown ||
-                    ev.key == Key.PageUp ||
-                    ev.key == Key.PageDown)
-            if (isNavKey) {
-                if (pendingAutoFocusIndex >= 0) {
-                    clearPendingAutoFocusSafely(activeLineIndex)
-                }
-                val exitingTopToChips = ev.key == Key.DirectionUp &&
-                    focusedRowIndex == 0 &&
-                    matchedLyrics?.status == LyricsStatus.SYNCED
-                if (!exitingTopToChips && (manualBrowsePaused || (focusedRowIndex >= 0 && focusedRowIndex != activeLineIndex))) {
-                    browseActivitySeq++
+    val listContainerModifier = remember(listState, previousFocusRequester, trackKey, matchedLyrics?.status) {
+        Modifier
+            .fillMaxSize()
+            .onFocusChanged { focusState ->
+                listHasFocus = focusState.hasFocus
+                if (!focusState.hasFocus) {
+                    focusedRowIndex = -1
                 }
             }
-            false
-        }
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown) {
+                    if (ev.key == Key.DirectionRight) {
+                        clearPendingAutoFocusSafely(activeLineIndex)
+                        if (runCatching { previousFocusRequester.requestFocus() }.getOrDefault(false)) {
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                    if (ev.key == Key.DirectionUp &&
+                        focusedRowIndex == 0 &&
+                        latestLyricsStatus.value == LyricsStatus.SYNCED
+                    ) {
+                        clearPendingAutoFocusSafely(activeLineIndex)
+                        if (runCatching { lastFocusedOffsetChipRequester.requestFocus() }.getOrDefault(false)) {
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
+                val isNavKey = ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionUp ||
+                        ev.key == Key.DirectionDown ||
+                        ev.key == Key.PageUp ||
+                        ev.key == Key.PageDown)
+                if (isNavKey) {
+                    if (pendingAutoFocusIndex >= 0) {
+                        clearPendingAutoFocusSafely(activeLineIndex)
+                    }
+                    val exitingTopToChips = ev.key == Key.DirectionUp &&
+                        focusedRowIndex == 0 &&
+                        latestLyricsStatus.value == LyricsStatus.SYNCED
+                    if (!exitingTopToChips && (manualBrowsePaused || (focusedRowIndex >= 0 && focusedRowIndex != activeLineIndex))) {
+                        browseActivitySeq++
+                    }
+                }
+                false
+            }
+    }
 
-    val listBrowseModifier = Modifier
-        .fillMaxSize()
-        .testTag("tv_lyrics_list")
-        .verticalFadingEdge(topFadeHeight = 24.dp, bottomFadeHeight = 46.dp)
-        .focusProperties {
-            right = previousFocusRequester
-            onEnter = {
-                val hasRows = when (matchedLyrics?.status) {
-                    LyricsStatus.SYNCED -> syncedLines.isNotEmpty()
-                    LyricsStatus.PLAIN -> plainLines.isNotEmpty()
-                    else -> false
-                }
-                if (hasRows && entryTargetIndex >= 0) {
-                    runCatching { listEntryFocusRequester.requestFocus() }
-                    cancelFocusChange()
-                }
-            }
-        }
+    val listBrowseModifier = remember(trackKey, matchedLyrics?.status) {
+        Modifier
+            .fillMaxSize()
+            .testTag("tv_lyrics_list")
+            .verticalFadingEdge(
+                topFadeHeight = 34.dp,
+                bottomFadeHeight = 50.dp
+            )
+    }
 
     val cardShape = remember { RoundedCornerShape(24.dp) }
     Column(
@@ -1016,17 +1216,11 @@ private fun TvLyricsPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
+                DynamicTintIcon(
                     imageVector = Icons.Rounded.Lyrics,
                     contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(color = accentProvider(), blendMode = BlendMode.SrcIn)
-                        }
+                    tintProvider = accentProvider,
+                    modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = stringResource(R.string.tv_lyrics_title),
@@ -1052,7 +1246,7 @@ private fun TvLyricsPanel(
 
         if (matchedLyrics?.status == LyricsStatus.SYNCED) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp).padding(bottom = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1065,7 +1259,9 @@ private fun TvLyricsPanel(
                         .focusRequester(offsetMinusFocusRequester)
                         .onFocusChanged { if (it.isFocused) lastFocusedOffsetChipRequester = offsetMinusFocusRequester }
                         .focusProperties {
-                            if (canFocusSyncedList) down = listEntryFocusRequester
+                            if (canFocusSyncedList) {
+                                down = resolveEntryRowRequester() ?: FocusRequester.Default
+                            }
                         },
                     onClick = { onAdjustOffsetMs(-500L) }
                 )
@@ -1079,7 +1275,9 @@ private fun TvLyricsPanel(
                         .focusRequester(offsetResetFocusRequester)
                         .onFocusChanged { if (it.isFocused) lastFocusedOffsetChipRequester = offsetResetFocusRequester }
                         .focusProperties {
-                            if (canFocusSyncedList) down = listEntryFocusRequester
+                            if (canFocusSyncedList) {
+                                down = resolveEntryRowRequester() ?: FocusRequester.Default
+                            }
                         },
                     onClick = onResetOffsetMs
                 )
@@ -1093,7 +1291,9 @@ private fun TvLyricsPanel(
                         .onFocusChanged { if (it.isFocused) lastFocusedOffsetChipRequester = offsetPlusFocusRequester }
                         .focusProperties {
                             right = previousFocusRequester
-                            if (canFocusSyncedList) down = listEntryFocusRequester
+                            if (canFocusSyncedList) {
+                                down = resolveEntryRowRequester() ?: FocusRequester.Default
+                            }
                         },
                     onClick = { onAdjustOffsetMs(500L) }
                 )
@@ -1118,7 +1318,7 @@ private fun TvLyricsPanel(
                         LazyColumn(
                             state = listState,
                             modifier = listBrowseModifier,
-                            contentPadding = PaddingValues(top = 24.dp, bottom = 52.dp),
+                            contentPadding = PaddingValues(top = 34.dp, bottom = 52.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             itemsIndexed(
@@ -1126,8 +1326,9 @@ private fun TvLyricsPanel(
                                 key = { index, line -> "${index}_${line.startTimeMs}" },
                                 contentType = { _, _ -> "synced_lyric_line" }
                             ) { index, line ->
+                                SideEffect { tvLyricsItemScopeRecompositionCountForTest++ }
                                 val rowRequester = remember(index) { FocusRequester() }
-                                DisposableEffect(index, rowRequester) {
+                                DisposableEffect(rowFocusRequesters, index, rowRequester) {
                                     rowFocusRequesters[index] = rowRequester
                                     if (index == pendingAutoFocusIndex) {
                                         targetRowComposedSeq++
@@ -1138,30 +1339,21 @@ private fun TvLyricsPanel(
                                         }
                                     }
                                 }
-                                val rowBaseMod = Modifier
-                                    .focusProperties {
-                                        right = previousFocusRequester
-                                        if (index == 0) {
-                                            up = lastFocusedOffsetChipRequester
+                                val rowBaseMod = remember(index, rowRequester, previousFocusRequester) {
+                                    Modifier
+                                        .focusProperties {
+                                            right = previousFocusRequester
+                                            if (index == 0) {
+                                                up = lastFocusedOffsetChipRequester
+                                            }
                                         }
-                                    }
-                                    .focusRequester(rowRequester)
-                                val rowFocusMod = if (index == entryTargetIndex) {
-                                    rowBaseMod.focusRequester(listEntryFocusRequester)
-                                } else {
-                                    rowBaseMod
+                                        .focusRequester(rowRequester)
                                 }
                                 val isActive = index == activeLineIndex
                                 val isPast = activeLineIndex >= 0 && index < activeLineIndex
-                                TvSyncedLyricRow(
-                                    index = index,
-                                    text = line.text,
-                                    isActive = isActive,
-                                    isPast = isPast,
-                                    canSeek = canSeek,
-                                    accentProvider = accentProvider,
-                                    modifier = rowFocusMod,
-                                    onFocusChanged = { rowFocused ->
+                                val startTimeMs = line.startTimeMs
+                                val onRowFocusChanged = remember(index, trackKey, matchedLyrics?.status) {
+                                    { rowFocused: Boolean ->
                                         if (rowFocused) {
                                             focusedRowIndex = index
                                             if (!isProgrammaticScroll && activeLineIndex >= 0 && index != activeLineIndex) {
@@ -1179,15 +1371,29 @@ private fun TvLyricsPanel(
                                                 browseActivitySeq = 0
                                             }
                                         }
-                                    },
-                                    onClick = {
+                                    }
+                                }
+                                val onRowClick = remember(index, canSeek, startTimeMs, onSeekTo, trackKey, matchedLyrics?.status) {
+                                    {
                                         if (canSeek) {
                                             pendingSeekTargetIndex = index
                                             manualBrowsePaused = true
                                             browseActivitySeq = 0
-                                            onSeekTo(line.startTimeMs)
+                                            onSeekTo(startTimeMs)
                                         }
                                     }
+                                }
+                                TvSyncedLyricRow(
+                                    index = index,
+                                    text = line.text,
+                                    isActive = isActive,
+                                    isPast = isPast,
+                                    canSeek = canSeek,
+                                    lyricsFontSize = lyricsFontSize,
+                                    accentProvider = accentProvider,
+                                    modifier = rowBaseMod,
+                                    onFocusChanged = onRowFocusChanged,
+                                    onClick = onRowClick
                                 )
                             }
                         }
@@ -1200,7 +1406,7 @@ private fun TvLyricsPanel(
                         LazyColumn(
                             state = listState,
                             modifier = listBrowseModifier,
-                            contentPadding = PaddingValues(top = 24.dp, bottom = 52.dp),
+                            contentPadding = PaddingValues(top = 34.dp, bottom = 52.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             itemsIndexed(
@@ -1208,16 +1414,27 @@ private fun TvLyricsPanel(
                                 key = { index, _ -> index },
                                 contentType = { _, _ -> "plain_lyric_line" }
                             ) { index, line ->
-                                val rowRightMod = Modifier.focusProperties { right = previousFocusRequester }
+                                SideEffect { tvLyricsItemScopeRecompositionCountForTest++ }
+                                val rowRequester = remember(index) { FocusRequester() }
+                                DisposableEffect(rowFocusRequesters, index, rowRequester) {
+                                    rowFocusRequesters[index] = rowRequester
+                                    onDispose {
+                                        if (rowFocusRequesters[index] === rowRequester) {
+                                            rowFocusRequesters.remove(index)
+                                        }
+                                    }
+                                }
+                                val rowRightMod = remember(index, rowRequester, previousFocusRequester) {
+                                    Modifier
+                                        .focusProperties { right = previousFocusRequester }
+                                        .focusRequester(rowRequester)
+                                }
                                 TvPlainLyricRow(
                                     index = index,
                                     text = line,
+                                    lyricsFontSize = lyricsFontSize,
                                     accentProvider = accentProvider,
-                                    modifier = if (index == entryTargetIndex) {
-                                        rowRightMod.focusRequester(listEntryFocusRequester)
-                                    } else {
-                                        rowRightMod
-                                    }
+                                    modifier = rowRightMod
                                 )
                             }
                         }
@@ -1254,7 +1471,7 @@ private fun TvLyricsPanel(
             null, LyricsStatus.EMPTY -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = stringResource(R.string.tv_lyrics_empty_hint),
+                        text = stringResource(sourceUi.lyricsEmptyHintRes),
                         color = Color(0xFFD5C4D0),
                         fontSize = 14.sp,
                         lineHeight = 20.sp
@@ -1277,25 +1494,65 @@ private fun isIndexNearbyVisible(
 }
 
 private fun Modifier.verticalFadingEdge(
-    topFadeHeight: Dp = 24.dp,
-    bottomFadeHeight: Dp = 46.dp
+    topFadeHeight: Dp = 34.dp,
+    bottomFadeHeight: Dp = 50.dp
 ): Modifier = this
     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
     .drawWithCache {
-        val h = size.height.coerceAtLeast(1f)
-        val topFrac = (topFadeHeight.toPx() / h).coerceIn(0f, 0.35f)
-        val botStart = (1f - (bottomFadeHeight.toPx() / h)).coerceIn(topFrac + 0.01f, 1f)
-        val fadeBrush = Brush.verticalGradient(
-            colorStops = arrayOf(
-                0f to Color.Transparent,
-                topFrac to Color.Black,
-                botStart to Color.Black,
-                1f to Color.Transparent
+        val w = size.width
+        val h = size.height
+        val topPx = topFadeHeight.toPx().coerceIn(0f, h * 0.35f)
+        val botPx = bottomFadeHeight.toPx().coerceIn(0f, h * 0.45f)
+        val botStartY = (h - botPx).coerceAtLeast(0f)
+        val topSize = Size(w, topPx)
+        val botTopLeft = Offset(0f, botStartY)
+        val botSize = Size(w, botPx)
+        val topBrush = if (w > 0f && topPx > 0f) {
+            Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.00f to Color.Transparent,
+                    0.28f to Color.Black.copy(alpha = 0.18f),
+                    0.62f to Color.Black.copy(alpha = 0.68f),
+                    1.00f to Color.Black
+                ),
+                startY = 0f,
+                endY = topPx
             )
-        )
+        } else {
+            null
+        }
+        val botBrush = if (w > 0f && botPx > 0f) {
+            Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.00f to Color.Black,
+                    0.38f to Color.Black.copy(alpha = 0.68f),
+                    0.72f to Color.Black.copy(alpha = 0.18f),
+                    1.00f to Color.Transparent
+                ),
+                startY = botStartY,
+                endY = h
+            )
+        } else {
+            null
+        }
         onDrawWithContent {
             drawContent()
-            drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
+            if (topBrush != null) {
+                drawRect(
+                    brush = topBrush,
+                    topLeft = Offset.Zero,
+                    size = topSize,
+                    blendMode = BlendMode.DstIn
+                )
+            }
+            if (botBrush != null) {
+                drawRect(
+                    brush = botBrush,
+                    topLeft = botTopLeft,
+                    size = botSize,
+                    blendMode = BlendMode.DstIn
+                )
+            }
         }
     }
 
@@ -1358,33 +1615,43 @@ private fun TvLyricsOffsetChip(
     }
 }
 
+private val PlainLyricStyleCompact = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+private val PlainLyricStyleNormal = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium)
+private val PlainLyricStyleLarge = TextStyle(fontSize = 19.sp, lineHeight = 27.sp, fontWeight = FontWeight.Medium)
+private val SyncedLyricStyleCompact = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
+private val SyncedLyricStyleNormal = TextStyle(fontSize = 15.5.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+private val SyncedLyricStyleLarge = TextStyle(fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold)
+
 @Composable
 private fun TvPlainLyricRow(
     index: Int,
     text: String,
+    lyricsFontSize: LyricsFontSize = LyricsFontSize.NORMAL,
     accentProvider: () -> Color,
     modifier: Modifier = Modifier
 ) {
+    SideEffect { tvPlainRowRecompositionCountForTest++ }
     var focused by remember { mutableStateOf(false) }
-    val rowShape = remember { RoundedCornerShape(12.dp) }
     val latestAccentProvider = rememberUpdatedState(accentProvider)
-    val focusWeight = animateFloatAsState(
-        targetValue = if (focused) 1f else 0f,
-        animationSpec = tween(durationMillis = 180),
-        label = "plainFocus"
-    )
-    val textColorState = animateColorAsState(
-        targetValue = if (focused) Color.White else Color(0xFFEDE3EC),
-        animationSpec = tween(durationMillis = 180),
-        label = "plainTextColor"
-    )
+    val focusAnim = remember { Animatable(0f) }
+    val focusAnimActivated = remember { booleanArrayOf(false) }
+    if (!focusAnimActivated[0] && focused) {
+        focusAnimActivated[0] = true
+    }
+    if (focusAnimActivated[0]) {
+        LaunchedEffect(focused) {
+            focusAnim.animateTo(
+                targetValue = if (focused) 1f else 0f,
+                animationSpec = tween(durationMillis = 180)
+            )
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .testTag("tv_plain_row_$index")
-            .clip(rowShape)
             .drawBehind {
-                val t = focusWeight.value.coerceIn(0f, 1f)
+                val t = focusAnim.value.coerceIn(0f, 1f)
                 if (t > 0.001f) {
                     val cornerPx = 12.dp.toPx()
                     drawRoundRect(
@@ -1398,14 +1665,22 @@ private fun TvPlainLyricRow(
             .focusable()
             .padding(horizontal = 12.dp, vertical = 7.dp)
     ) {
+        val rowTextStyle = when (lyricsFontSize) {
+            LyricsFontSize.COMPACT -> PlainLyricStyleCompact
+            LyricsFontSize.NORMAL -> PlainLyricStyleNormal
+            LyricsFontSize.LARGE -> PlainLyricStyleLarge
+        }
         BasicText(
             text = text,
-            style = TextStyle(
-                fontSize = 16.sp,
-                lineHeight = 24.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = { textColorState.value }
+            style = rowTextStyle,
+            color = {
+                val t = focusAnim.value.coerceIn(0f, 1f)
+                if (t <= 0.001f) {
+                    PlainLyricRestColor
+                } else {
+                    lerp(PlainLyricRestColor, Color.White, t)
+                }
+            }
         )
     }
 }
@@ -1417,6 +1692,7 @@ private fun TvSyncedLyricRow(
     isActive: Boolean,
     isPast: Boolean,
     canSeek: Boolean,
+    lyricsFontSize: LyricsFontSize = LyricsFontSize.NORMAL,
     accentProvider: () -> Color,
     modifier: Modifier = Modifier,
     onFocusChanged: (Boolean) -> Unit = {},
@@ -1424,45 +1700,35 @@ private fun TvSyncedLyricRow(
 ) {
     SideEffect { tvSyncedRowRecompositionCountForTest++ }
     var focused by remember { mutableStateOf(false) }
-    val rowShape = remember { RoundedCornerShape(14.dp) }
     val latestAccentProvider = rememberUpdatedState(accentProvider)
-    val activeWeight = animateFloatAsState(
-        targetValue = if (isActive) 1f else 0f,
-        animationSpec = tween(durationMillis = 220),
-        label = "lyricActive"
-    )
-    val focusWeight = animateFloatAsState(
-        targetValue = if (focused) 1f else 0f,
-        animationSpec = tween(durationMillis = 180),
-        label = "lyricFocus"
-    )
-    val textScale = animateFloatAsState(
-        targetValue = when {
-            isActive -> 1.055f
-            focused -> 1.02f
-            else -> 0.94f
-        },
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-        label = "lyricScale"
-    )
-    val textAlpha = animateFloatAsState(
-        targetValue = when {
-            isActive || focused -> 1f
-            isPast -> 0.56f
-            else -> 0.86f
-        },
-        animationSpec = tween(durationMillis = 220),
-        label = "lyricAlpha"
-    )
-    val textColor = animateColorAsState(
-        targetValue = when {
-            isActive || focused -> Color.White
-            isPast -> Color(0xFFA0919D)
-            else -> Color(0xFFDFD1DC)
-        },
-        animationSpec = tween(durationMillis = 220),
-        label = "lyricTextColor"
-    )
+    val latestIsPast = rememberUpdatedState(isPast)
+    val activeInit = remember { isActive }
+    val activeAnim = remember { Animatable(if (activeInit) 1f else 0f) }
+    val activeAnimActivated = remember { booleanArrayOf(false) }
+    if (!activeAnimActivated[0] && isActive != activeInit) {
+        activeAnimActivated[0] = true
+    }
+    if (activeAnimActivated[0]) {
+        LaunchedEffect(isActive) {
+            activeAnim.animateTo(
+                targetValue = if (isActive) 1f else 0f,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+    val focusAnim = remember { Animatable(0f) }
+    val focusAnimActivated = remember { booleanArrayOf(false) }
+    if (!focusAnimActivated[0] && focused) {
+        focusAnimActivated[0] = true
+    }
+    if (focusAnimActivated[0]) {
+        LaunchedEffect(focused) {
+            focusAnim.animateTo(
+                targetValue = if (focused) 1f else 0f,
+                animationSpec = tween(durationMillis = 180)
+            )
+        }
+    }
     val interactionModifier = if (canSeek) {
         Modifier.clickable(onClick = onClick)
     } else {
@@ -1473,11 +1739,10 @@ private fun TvSyncedLyricRow(
             .fillMaxWidth()
             .testTag("tv_lyrics_row_$index")
             .semantics { selected = isActive }
-            .clip(rowShape)
             .drawBehind {
                 val accent = latestAccentProvider.value()
-                val act = activeWeight.value.coerceIn(0f, 1f)
-                val foc = focusWeight.value.coerceIn(0f, 1f)
+                val act = activeAnim.value.coerceIn(0f, 1f)
+                val foc = focusAnim.value.coerceIn(0f, 1f)
                 val inactiveBg = lerp(Color.Transparent, Color.White.copy(alpha = 0.12f), foc)
                 val activeBg = lerp(accent.copy(alpha = 0.20f), accent.copy(alpha = 0.28f), foc)
                 val bg = lerp(inactiveBg, activeBg, act)
@@ -1511,21 +1776,32 @@ private fun TvSyncedLyricRow(
             .then(interactionModifier)
             .padding(start = 16.dp, end = 22.dp, top = 7.dp, bottom = 7.dp)
     ) {
+        val rowTextStyle = when (lyricsFontSize) {
+            LyricsFontSize.COMPACT -> SyncedLyricStyleCompact
+            LyricsFontSize.NORMAL -> SyncedLyricStyleNormal
+            LyricsFontSize.LARGE -> SyncedLyricStyleLarge
+        }
         BasicText(
             text = text,
-            style = TextStyle(
-                fontSize = 15.5.sp,
-                lineHeight = 22.sp,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = { textColor.value },
+            style = rowTextStyle,
+            color = {
+                val act = activeAnim.value.coerceIn(0f, 1f)
+                val foc = focusAnim.value.coerceIn(0f, 1f)
+                val highlight = maxOf(act, foc)
+                val restColor = if (latestIsPast.value) SyncedLyricPastColor else SyncedLyricUpcomingColor
+                val restAlpha = if (latestIsPast.value) 0.56f else 0.86f
+                val alpha = restAlpha + (1f - restAlpha) * highlight
+                val baseColor = if (highlight <= 0.001f) restColor else lerp(restColor, Color.White, highlight)
+                baseColor.copy(alpha = alpha)
+            },
             modifier = Modifier
                 .graphicsLayer {
-                    val s = textScale.value
+                    val act = activeAnim.value.coerceIn(0f, 1f)
+                    val foc = focusAnim.value.coerceIn(0f, 1f)
+                    val s = 0.94f + (1.055f - 0.94f) * act + (1.02f - 0.94f) * foc * (1f - act)
                     scaleX = s
                     scaleY = s
                     transformOrigin = TransformOrigin(0f, 0.5f)
-                    alpha = textAlpha.value
                 }
                 .let { m -> if (isActive) m.testTag("tv_lyrics_active_$index") else m }
         )
@@ -1543,6 +1819,7 @@ private fun CoverArtworkPanel(
     artworkBitmap: ImageBitmap?,
     connectedDeviceName: String?,
     appLabel: String?,
+    sourceUi: SourceDevicePresentation = TvSourceDeviceUi.resolve(null),
     modifier: Modifier = Modifier
 ) {
     SideEffect { tvCoverRecompositionCountForTest++ }
@@ -1608,16 +1885,34 @@ private fun CoverArtworkPanel(
                 .border(1.dp, Color.White.copy(alpha = 0.16f), PillShape)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            Text(
-                text = "${connectedDeviceName ?: stringResource(R.string.tv_phone_fallback_name)} • $appText",
-                color = Color(0xFFF3E4EE),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = sourceUi.icon,
+                    contentDescription = null,
+                    tint = Color(0xFFF3E4EE),
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "${connectedDeviceName?.takeIf { it.isNotBlank() } ?: stringResource(sourceUi.fallbackDeviceNameRes)} • $appText",
+                    color = Color(0xFFF3E4EE),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
+}
+
+@Composable
+internal fun tvTransportDisplayLabel(rawTransport: String): String = when {
+    rawTransport.isBlank() -> stringResource(R.string.tv_diag_waiting)
+    rawTransport.equals("LAN TCP", ignoreCase = true) -> stringResource(R.string.tv_transport_wifi_lan)
+    else -> rawTransport
 }
 
 @Composable
@@ -1659,7 +1954,7 @@ private fun TvHeaderStatusRow(
                 codecName.contains("PCM") -> "PCM 10ms"
                 else -> "Opus ${bitrateKbps}k"
             }
-            val effectiveTransport = transportName.ifBlank { stringResource(R.string.tv_diag_waiting) }
+            val effectiveTransport = tvTransportDisplayLabel(transportName)
             BasicText(
                 text = "$effectiveTransport • $kbpsText",
                 style = TextStyle(
@@ -1699,7 +1994,8 @@ private fun TvWallClockBadge(
     val sleepBadge = if (sleepTimerMinutes != null && sleepRemainingSec > 0) {
         val m = sleepRemainingSec / 60
         val s = sleepRemainingSec % 60
-        stringResource(R.string.tv_sleep_badge, "%d:%02d".format(m, s))
+        val raw = stringResource(R.string.tv_sleep_badge, "%d:%02d".format(m, s)).trimStart()
+        if (raw.startsWith("•")) " $raw" else " • $raw"
     } else ""
     Text(
         text = "${clockFormatter.format(Date(wallClockMs))}$sleepBadge",
@@ -1713,10 +2009,11 @@ private fun TvWallClockBadge(
 private fun TrackMetadataPanel(
     title: String?,
     artist: String?,
-    album: String?
+    album: String?,
+    sourceUi: SourceDevicePresentation
 ) {
     Text(
-        text = title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.tv_stream_title_fallback),
+        text = title?.takeIf { it.isNotBlank() } ?: stringResource(sourceUi.streamTitleFallbackRes),
         color = Color.White,
         fontSize = 36.sp,
         lineHeight = 42.sp,
@@ -1924,55 +2221,86 @@ private fun TvPlaybackTimelineSection(
         }
     }
 
-    val overrideBaseMs = committedOverrideMs
-    val currentPosMs = when {
-        pendingScrubMs != null -> pendingScrubMs!!
-        nowPlaying != null -> {
-            val sourcePosMs = overrideBaseMs ?: nowPlaying.positionMs
-            val sourceAtMs = if (overrideBaseMs != null) committedOverrideAtMs else nowPlaying.updatedAtRealtimeMs
-            val elapsedDelta = if (sourceAtMs > 0L) (nowMs - sourceAtMs).coerceAtLeast(0L) else 0L
-            TvPlaybackFormatter.interpolatedPositionMs(
-                positionMs = sourcePosMs,
-                durationMs = durationMs,
-                playbackSpeed = nowPlaying.playbackSpeed,
-                isPlaying = nowPlaying.isPlaying,
-                elapsedDeltaMs = elapsedDelta
-            )
+    val latestNowPlaying = rememberUpdatedState(nowPlaying)
+    val computeCurrentPosMs: () -> Long = remember(durationMs, elapsedClockMs) {
+        {
+            val scrub = pendingScrubMs
+            val np = latestNowPlaying.value
+            when {
+                scrub != null -> scrub
+                np != null -> {
+                    val overrideBaseMs = committedOverrideMs
+                    val sourcePosMs = overrideBaseMs ?: np.positionMs
+                    val sourceAtMs = if (overrideBaseMs != null) committedOverrideAtMs else np.updatedAtRealtimeMs
+                    val elapsedDelta = if (sourceAtMs > 0L) (nowMs - sourceAtMs).coerceAtLeast(0L) else 0L
+                    TvPlaybackFormatter.interpolatedPositionMs(
+                        positionMs = sourcePosMs,
+                        durationMs = durationMs,
+                        playbackSpeed = np.playbackSpeed,
+                        isPlaying = np.isPlaying,
+                        elapsedDeltaMs = elapsedDelta
+                    )
+                }
+                else -> 0L
+            }
         }
-        else -> 0L
     }
-    val rawProgress = if (durationMs > 0L) (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val isScrubbing = pendingScrubMs != null
-    val isUserSeek = isScrubbing || committedOverrideMs != null
-
-    val progressAnim = remember { Animatable(rawProgress) }
+    val initialProgress = remember(trackKey) {
+        val pos = computeCurrentPosMs()
+        if (durationMs > 0L) (pos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    }
+    val progressAnim = remember { Animatable(initialProgress) }
     var lastTrackKey by remember { mutableStateOf(trackKey) }
 
-    LaunchedEffect(rawProgress, trackKey, isScrubbing, commitSeq) {
-        val snap = TvPlaybackFormatter.shouldSnapTimeline(
-            previousTrackKey = lastTrackKey,
-            currentTrackKey = trackKey,
-            displayedProgress = progressAnim.value,
-            targetProgress = rawProgress
-        )
-        lastTrackKey = trackKey
-        val didJustCommit = handledCommitSeq != commitSeq
-        if (didJustCommit) {
-            handledCommitSeq = commitSeq
-        }
-        val delta = rawProgress - progressAnim.value
-        if (snap || isScrubbing || didJustCommit || delta < 0f) {
-            if (rawProgress != progressAnim.value) {
-                progressAnim.snapTo(rawProgress)
+    LaunchedEffect(
+        trackKey,
+        durationMs,
+        nowPlaying?.positionMs,
+        nowPlaying?.updatedAtRealtimeMs,
+        nowPlaying?.isPlaying,
+        nowPlaying?.playbackSpeed,
+        commitSeq
+    ) {
+        snapshotFlow {
+            val pos = computeCurrentPosMs()
+            val scrubbingNow = pendingScrubMs != null
+            val raw = if (durationMs > 0L) (pos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            raw to scrubbingNow
+        }.distinctUntilChanged().collectLatest { (rawProgress, isScrubbingNow) ->
+            val snap = TvPlaybackFormatter.shouldSnapTimeline(
+                previousTrackKey = lastTrackKey,
+                currentTrackKey = trackKey,
+                displayedProgress = progressAnim.value,
+                targetProgress = rawProgress
+            )
+            lastTrackKey = trackKey
+            val didJustCommit = handledCommitSeq != commitSeq
+            if (didJustCommit) {
+                handledCommitSeq = commitSeq
             }
-        } else if (delta > 0.00005f) {
-            progressAnim.animateTo(rawProgress, tween(durationMillis = 450, easing = LinearEasing))
+            val delta = rawProgress - progressAnim.value
+            if (snap || isScrubbingNow || didJustCommit || delta < 0f) {
+                if (rawProgress != progressAnim.value) {
+                    progressAnim.snapTo(rawProgress)
+                }
+            } else if (delta > 0.00005f) {
+                progressAnim.animateTo(rawProgress, tween(durationMillis = 450, easing = LinearEasing))
+            }
         }
     }
-    val reportedSemanticsProgress = if (isUserSeek) {
-        rawProgress
-    } else {
-        ((rawProgress * 100f).toInt() / 100f).coerceIn(0f, 1f)
+    val quantizedSemanticsProgressState = remember(durationMs, computeCurrentPosMs) {
+        derivedStateOf {
+            val pos = computeCurrentPosMs()
+            val raw = if (durationMs > 0L) (pos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            if (pendingScrubMs != null || committedOverrideMs != null) {
+                raw
+            } else {
+                ((raw * 100f).toInt() / 100f).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val semanticsProgressProvider: () -> Float = remember(quantizedSemanticsProgressState) {
+        { quantizedSemanticsProgressState.value }
     }
 
     val focusWeight = animateFloatAsState(
@@ -2034,7 +2362,7 @@ private fun TvPlaybackTimelineSection(
                         } else {
                             1
                         }
-                        val anchorMs = pendingScrubMs ?: currentPosMs
+                        val anchorMs = pendingScrubMs ?: computeCurrentPosMs()
                         val target = WaveProgressMath.stepSeekPositionMs(anchorMs, durationMs, dir, stepCount)
                         lastScrubDirection = dir
                         consecutiveSteps = stepCount
@@ -2064,7 +2392,7 @@ private fun TvPlaybackTimelineSection(
             hasDuration = durationMs > 0L,
             isAmbient = isAmbientClock,
             isFocused = canSeek && timelineFocused,
-            semanticsProgress = reportedSemanticsProgress,
+            semanticsProgressProvider = semanticsProgressProvider,
             color = Color.White,
             trackColor = Color.White.copy(alpha = 0.22f),
             thumbColor = Color.White,
@@ -2081,16 +2409,10 @@ private fun TvPlaybackTimelineSection(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BasicText(
-            text = TvPlaybackFormatter.formatTimestampMs(currentPosMs),
-            style = LocalTextStyle.current.copy(
-                fontSize = 14.sp,
-                fontWeight = if (canSeek && timelineFocused) FontWeight.Bold else FontWeight.Normal,
-                fontFeatureSettings = "tnum"
-            ),
-            color = { if (canSeek && timelineFocused) accentState.value else Color(0xFFD5C4D0) },
-            maxLines = 1,
-            softWrap = false
+        TimelineCurrentTimestampText(
+            posMsProvider = computeCurrentPosMs,
+            isHighlighted = canSeek && timelineFocused,
+            accentState = accentState
         )
         if (canSeek && timelineFocused) {
             val hintText = if (pendingScrubMs != null) {
@@ -2144,7 +2466,7 @@ private fun TransportControlsRow(
     previousFocusRequester: FocusRequester = remember { FocusRequester() },
     seekFocusRequester: FocusRequester,
     lyricsFocusRequester: FocusRequester,
-    lyricsEntryFocusRequester: FocusRequester?,
+    lyricsEntryTargetProvider: (() -> FocusRequester?)?,
     onPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -2152,7 +2474,8 @@ private fun TransportControlsRow(
     onEnableAmbient: () -> Unit,
     onReturnAudioToPhone: () -> Unit = {},
     onToggleLyrics: () -> Unit,
-    onOpenDrawer: () -> Unit
+    onOpenDrawer: () -> Unit,
+    sourceUi: SourceDevicePresentation
 ) {
     SideEffect { tvTransportRecompositionCountForTest++ }
     val focusUpModifier = if (canSeek) {
@@ -2160,8 +2483,10 @@ private fun TransportControlsRow(
     } else {
         Modifier
     }
-    val prevModifier = if (lyricsEntryFocusRequester != null) {
-        focusUpModifier.focusProperties { left = lyricsEntryFocusRequester }
+    val prevModifier = if (lyricsEntryTargetProvider != null) {
+        focusUpModifier.focusProperties {
+            left = lyricsEntryTargetProvider.invoke() ?: FocusRequester.Default
+        }
     } else {
         focusUpModifier
     }
@@ -2237,7 +2562,11 @@ private fun TransportControlsRow(
             contentPadding = PaddingValues(9.dp),
             modifier = focusUpModifier
         ) {
-            Icon(Icons.Rounded.PhoneAndroid, contentDescription = stringResource(R.string.tv_cd_return_to_phone), modifier = Modifier.size(19.dp))
+            Icon(
+                imageVector = sourceUi.icon,
+                contentDescription = stringResource(sourceUi.returnAudioCdRes),
+                modifier = Modifier.size(19.dp)
+            )
         }
 
         ExpressiveFocusButton(
@@ -2246,24 +2575,11 @@ private fun TransportControlsRow(
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp),
             modifier = focusUpModifier.focusRequester(lyricsFocusRequester)
         ) {
-            Icon(
+            DynamicTintIcon(
                 imageVector = Icons.Rounded.Lyrics,
                 contentDescription = stringResource(if (lyricsVisible) R.string.tv_lyrics_hide else R.string.tv_lyrics_show),
-                tint = Color.White,
-                modifier = Modifier
-                    .size(18.dp)
-                    .then(
-                        if (lyricsVisible) {
-                            Modifier
-                                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                                .drawWithContent {
-                                    drawContent()
-                                    drawRect(color = accentState.value, blendMode = BlendMode.SrcIn)
-                                }
-                        } else {
-                            Modifier
-                        }
-                    )
+                tintProvider = { if (lyricsVisible) accentState.value else Color.White },
+                modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             BasicText(
@@ -2301,6 +2617,7 @@ private fun TransportControlsRow(
 @Composable
 private fun StatusChipsRow(
     eqPreset: EqPreset,
+    customEqEnabled: Boolean = false,
     latencyProfile: LatencyProfile,
     targetBufferMs: Int,
     toslinkKeepAliveEnabled: Boolean,
@@ -2312,11 +2629,15 @@ private fun StatusChipsRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        val eqLabel = when (eqPreset) {
-            EqPreset.ORIGINAL -> stringResource(R.string.tv_eq_original)
-            EqPreset.CLEAR_SPEECH -> stringResource(R.string.tv_eq_voice)
-            EqPreset.WARM_BASS -> stringResource(R.string.tv_eq_warm_bass)
-            EqPreset.NIGHT_EQ -> stringResource(R.string.tv_eq_night)
+        val eqLabel = if (customEqEnabled) {
+            stringResource(R.string.tv_eq_custom)
+        } else {
+            when (eqPreset) {
+                EqPreset.ORIGINAL -> stringResource(R.string.tv_eq_original)
+                EqPreset.CLEAR_SPEECH -> stringResource(R.string.tv_eq_voice)
+                EqPreset.WARM_BASS -> stringResource(R.string.tv_eq_warm_bass)
+                EqPreset.NIGHT_EQ -> stringResource(R.string.tv_eq_night)
+            }
         }
         val eqName = stringResource(R.string.tv_eq_chip, eqLabel)
         val profileText = if (latencyProfile == LatencyProfile.VIDEO) {
@@ -2324,7 +2645,7 @@ private fun StatusChipsRow(
         } else {
             stringResource(R.string.tv_profile_chip_music, targetBufferMs)
         }
-        StatusChip(eqName, active = eqPreset != EqPreset.ORIGINAL, accentProvider = accentProvider)
+        StatusChip(eqName, active = customEqEnabled || eqPreset != EqPreset.ORIGINAL, accentProvider = accentProvider)
         StatusChip(profileText, active = latencyProfile == LatencyProfile.VIDEO, accentProvider = accentProvider)
         if (toslinkKeepAliveEnabled) {
             StatusChip(stringResource(R.string.tv_chip_toslink_warm), active = false, accentProvider = accentProvider)
@@ -2366,6 +2687,55 @@ private fun StatusChip(text: String, active: Boolean, accentProvider: () -> Colo
         )
     }
 }
+
+@Composable
+private fun DynamicTintIcon(
+    imageVector: ImageVector,
+    contentDescription: String?,
+    tintProvider: () -> Color,
+    modifier: Modifier = Modifier
+) {
+    Icon(
+        imageVector = imageVector,
+        contentDescription = contentDescription,
+        tint = tintProvider(),
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun TimelineCurrentTimestampText(
+    posMsProvider: () -> Long,
+    isHighlighted: Boolean,
+    accentState: State<Color>
+) {
+    val latestPosProvider = rememberUpdatedState(posMsProvider)
+    val formattedText by remember {
+        derivedStateOf { TvPlaybackFormatter.formatTimestampMs(latestPosProvider.value()) }
+    }
+    BasicText(
+        text = formattedText,
+        style = LocalTextStyle.current.copy(
+            fontSize = 14.sp,
+            fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Normal,
+            fontFeatureSettings = "tnum"
+        ),
+        color = { if (isHighlighted) accentState.value else Color(0xFFD5C4D0) },
+        maxLines = 1,
+        softWrap = false
+    )
+}
+
+private data class LyricsAutoResumeSnapshot(
+    val activeLineIndex: Int,
+    val focusedRowIndex: Int,
+    val manualBrowsePaused: Boolean,
+    val pendingSeekTargetIndex: Int
+)
+
+private val PlainLyricRestColor = Color(0xFFEDE3EC)
+private val SyncedLyricPastColor = Color(0xFFA0919D)
+private val SyncedLyricUpcomingColor = Color(0xFFDFD1DC)
 
 private const val SPECTRUM_BAR_COUNT = 12
 private const val MIN_BAR_LEVEL = 0.08f

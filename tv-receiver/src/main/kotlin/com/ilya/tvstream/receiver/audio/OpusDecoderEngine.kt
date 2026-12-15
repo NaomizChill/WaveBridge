@@ -27,10 +27,24 @@ class OpusDecoderEngine(
     }
 ) {
     private val appContext = context?.applicationContext
+    class DecodedPcmSlice(initialCapacity: Int = 4096) {
+        var samples: ShortArray = ShortArray(initialCapacity)
+            private set
+        var length: Int = 0
+
+        internal fun ensureCapacity(needed: Int): ShortArray {
+            if (samples.size < needed) {
+                samples = samples.copyOf(maxOf(needed, samples.size * 2))
+            }
+            return samples
+        }
+    }
+
     private var codec: MediaCodec? = null
     private val bufferInfo = MediaCodec.BufferInfo()
     private var activePcmEncoding: Int = AudioFormat.ENCODING_PCM_16BIT
-    private var floatScratch = FloatArray(0)
+    private var floatScratch = FloatArray(4096)
+    private val legacyDecodeSlice = DecodedPcmSlice(4096)
     var lastStatus: String = appContext?.getString(R.string.tv_decoder_uninitialized) ?: "Not initialized"
         private set
 
@@ -80,19 +94,19 @@ class OpusDecoderEngine(
         }.getOrDefault(fallbackEncoding)
 
     @Synchronized
-    fun decode(opusPacket: ByteArray, ptsUs: Long, flushFirst: Boolean): ShortArray {
-        if (opusPacket.isEmpty()) return ShortArray(0)
-        if (!ensureStarted()) return ShortArray(0)
-        val decoder = codec ?: return ShortArray(0)
+    fun decodeInto(opusPacket: ByteArray, ptsUs: Long, flushFirst: Boolean, out: DecodedPcmSlice): Int {
+        out.length = 0
+        if (opusPacket.isEmpty()) return 0
+        if (!ensureStarted()) return 0
+        val decoder = codec ?: return 0
 
         return try {
             if (flushFirst) {
                 decoder.flush()
             }
-            var prefetched = ShortArray(0)
             var inIdx = decoder.dequeueInputBuffer(5_000L)
             if (inIdx < 0) {
-                prefetched = drainOutput(decoder)
+                drainOutputInto(decoder, out)
                 inIdx = decoder.dequeueInputBuffer(8_000L)
             }
             if (inIdx >= 0) {
@@ -101,43 +115,53 @@ class OpusDecoderEngine(
                 inBuf?.put(opusPacket)
                 decoder.queueInputBuffer(inIdx, 0, opusPacket.size, ptsUs, 0)
             }
-            val decoded = drainOutput(decoder)
-            if (prefetched.isEmpty()) decoded else prefetched + decoded
+            drainOutputInto(decoder, out)
+            out.length
         } catch (t: Throwable) {
             lastStatus = appContext?.getString(
                 R.string.tv_decoder_reset_error,
                 t.message.orEmpty()
             ) ?: "Decode error -> reset: ${t.message}"
             release()
-            ShortArray(0)
+            out.length = 0
+            0
         }
     }
 
-    private fun drainOutput(decoder: MediaCodec): ShortArray {
-        var combined = ShortArray(0)
+    @Synchronized
+    fun decode(opusPacket: ByteArray, ptsUs: Long, flushFirst: Boolean): ShortArray {
+        val count = decodeInto(opusPacket, ptsUs, flushFirst, legacyDecodeSlice)
+        return if (count == 0) EMPTY_SHORTS else legacyDecodeSlice.samples.copyOf(count)
+    }
+
+    private fun drainOutputInto(decoder: MediaCodec, out: DecodedPcmSlice) {
         var attempts = 0
         while (attempts < 8) {
             attempts++
-            val outIdx = decoder.dequeueOutputBuffer(bufferInfo, if (combined.isEmpty()) 8_000L else 0L)
+            val outIdx = decoder.dequeueOutputBuffer(bufferInfo, if (out.length == 0) 8_000L else 0L)
             when {
                 outIdx >= 0 -> {
                     val outBuf = decoder.getOutputBuffer(outIdx)
                     if (outBuf != null && bufferInfo.size > 0) {
                         outBuf.position(bufferInfo.offset)
                         outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                        val chunk = if (activePcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                        if (activePcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
                             val floatBuf = outBuf.order(ByteOrder.nativeOrder()).asFloatBuffer()
                             val count = floatBuf.remaining()
                             if (floatScratch.size < count) {
                                 floatScratch = FloatArray(count)
                             }
                             floatBuf.get(floatScratch, 0, count)
-                            floatSamplesToLimitedPcm16(floatScratch, count)
+                            val dst = out.ensureCapacity(out.length + count)
+                            floatSamplesToLimitedPcm16Into(floatScratch, count, dst, out.length)
+                            out.length += count
                         } else {
                             val shortBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                            ShortArray(shortBuf.remaining()).also { shortBuf.get(it) }
+                            val count = shortBuf.remaining()
+                            val dst = out.ensureCapacity(out.length + count)
+                            shortBuf.get(dst, out.length, count)
+                            out.length += count
                         }
-                        combined = if (combined.isEmpty()) chunk else combined + chunk
                     }
                     decoder.releaseOutputBuffer(outIdx, false)
                 }
@@ -148,7 +172,6 @@ class OpusDecoderEngine(
                 else -> break
             }
         }
-        return combined
     }
 
     @Synchronized
@@ -165,10 +188,16 @@ class OpusDecoderEngine(
         private const val FLOAT_SOFT_LIMIT_THRESHOLD = 0.95f
         private const val FLOAT_SOFT_LIMIT_HEADROOM = 0.045f
 
+        private val EMPTY_SHORTS = ShortArray(0)
+
         fun shouldPreferFloatPcmOutput(): Boolean = true
 
-        fun floatSamplesToLimitedPcm16(floats: FloatArray, count: Int = floats.size): ShortArray {
-            val out = ShortArray(count)
+        fun floatSamplesToLimitedPcm16Into(
+            floats: FloatArray,
+            count: Int,
+            out: ShortArray,
+            outOffset: Int = 0
+        ) {
             for (i in 0 until count) {
                 val x = floats[i]
                 val limited = if (!x.isFinite()) {
@@ -182,8 +211,14 @@ class OpusDecoderEngine(
                         sign(x) * (FLOAT_SOFT_LIMIT_THRESHOLD + FLOAT_SOFT_LIMIT_HEADROOM * tanh(excess.toDouble()).toFloat())
                     }
                 }
-                out[i] = (limited * 32767.0f).roundToInt().coerceIn(-32767, 32767).toShort()
+                out[outOffset + i] = (limited * 32767.0f).roundToInt().coerceIn(-32767, 32767).toShort()
             }
+        }
+
+        fun floatSamplesToLimitedPcm16(floats: FloatArray, count: Int = floats.size): ShortArray {
+            if (count <= 0) return EMPTY_SHORTS
+            val out = ShortArray(count)
+            floatSamplesToLimitedPcm16Into(floats, count, out, 0)
             return out
         }
     }

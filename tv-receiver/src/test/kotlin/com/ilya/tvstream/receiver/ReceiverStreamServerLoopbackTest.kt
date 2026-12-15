@@ -30,6 +30,7 @@ import com.ilya.tvstream.shared.protocol.RemoteAction
 import com.ilya.tvstream.shared.protocol.RemoteCommandPayload
 import com.ilya.tvstream.shared.protocol.SessionControlAction
 import com.ilya.tvstream.shared.protocol.SessionControlPayload
+import com.ilya.tvstream.shared.protocol.SourcePlatform
 import com.ilya.tvstream.shared.protocol.TvVolumeMode
 import com.ilya.tvstream.shared.protocol.VolumeControlPayload
 import java.io.BufferedInputStream
@@ -69,6 +70,7 @@ class ReceiverStreamServerLoopbackTest {
     private class RecordingCallbacks : ReceiverServerCallbacks {
         val sessionEvents = CopyOnWriteArrayList<String?>()
         val sessionCodecLabels = CopyOnWriteArrayList<String>()
+        val sessionSourcePlatforms = CopyOnWriteArrayList<String>()
         val streamResetCount = AtomicInteger(0)
         val audioPackets = CopyOnWriteArrayList<Pair<AudioFramePacket, Boolean>>()
         val nowPlayings = CopyOnWriteArrayList<Pair<NowPlayingPayload, ByteArray?>>()
@@ -87,8 +89,27 @@ class ReceiverStreamServerLoopbackTest {
             bitrateKbps: Int,
             codecLabel: String
         ) {
+            onSessionActiveChanged(
+                activeDeviceName = activeDeviceName,
+                isLan = isLan,
+                latencyProfile = latencyProfile,
+                bitrateKbps = bitrateKbps,
+                codecLabel = codecLabel,
+                sourcePlatform = SourcePlatform.ANDROID
+            )
+        }
+
+        override fun onSessionActiveChanged(
+            activeDeviceName: String?,
+            isLan: Boolean,
+            latencyProfile: LatencyProfile,
+            bitrateKbps: Int,
+            codecLabel: String,
+            sourcePlatform: String
+        ) {
             sessionEvents += activeDeviceName
             sessionCodecLabels += codecLabel
+            sessionSourcePlatforms += sourcePlatform
         }
 
         override fun onStreamResetNeeded() {
@@ -936,8 +957,149 @@ class ReceiverStreamServerLoopbackTest {
             assertEquals(SessionControlAction.TAKEOVER_GRANTED, b2Ctrl.action)
             assertNotNull("Approved BT takeover must provision LAN authSecretHex for seamless upgrade", b2Ctrl.authSecretHex)
             assertEquals(trustStore.sharedSecretHex("bt-untrusted-b"), b2Ctrl.authSecretHex)
+
+            // Forget all trusted phones clears trust store cleanly
+            srv.forgetAllTrustedPhones()
+            assertFalse(trustStore.isTrusted("bt-untrusted-b"))
+            assertTrue(trustStore.trustedDeviceIds().isEmpty())
         } finally {
             srv.stop()
+        }
+    }
+
+    @Test
+    fun tracksSourcePlatformSelectsFallbackDeviceNameAndPlatformByeReason() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val cases = listOf(
+            Triple(SourcePlatform.WINDOWS, "WaveBridge Desktop", R.string.tv_ctrl_returned_to_windows),
+            Triple(SourcePlatform.STEAMOS, "WaveBridge Steam Deck", R.string.tv_ctrl_returned_to_steamos),
+            Triple(SourcePlatform.LINUX, "WaveBridge Desktop", R.string.tv_ctrl_returned_to_linux),
+            Triple(SourcePlatform.MACOS, "WaveBridge Desktop", R.string.tv_ctrl_returned_to_macos),
+            Triple(SourcePlatform.ANDROID, "WaveBridge Phone", R.string.tv_ctrl_returned_to_phone),
+            Triple("CHROMEOS", "WaveBridge Device", R.string.tv_ctrl_returned_to_device)
+        )
+
+        cases.forEach { (wirePlatform, expectedFallbackName, expectedByeReasonRes) ->
+            val beforeSessionCount = callbacks.sessionEvents.size
+            val sock = Socket().apply {
+                connect(InetSocketAddress("127.0.0.1", server.boundTcpPort()), 2_000)
+                soTimeout = 3_000
+            }
+            val input = BufferedInputStream(sock.getInputStream())
+            sock.getOutputStream().write(
+                FrameCodec.encode(
+                    MsgType.HELLO,
+                    ProtocolPayloadCodec.encodeHello(
+                        HelloPayload(
+                            deviceId = "dev-1",
+                            deviceName = "   ",
+                            codec = AudioCodecMode.OPUS_20MS,
+                            sourcePlatform = wirePlatform
+                        )
+                    )
+                )
+            )
+            sock.getOutputStream().flush()
+            val ack = ProtocolPayloadCodec.decodeHelloAck(FrameCodec.readFrame(input)!!.payload)
+            assertTrue("Platform $wirePlatform must be accepted", ack.accepted)
+            waitUntil { callbacks.sessionEvents.size > beforeSessionCount && callbacks.sessionEvents.lastOrNull() == expectedFallbackName }
+
+            val expectedNormalized = SourcePlatform.normalizeWireValue(wirePlatform)
+            assertEquals(expectedNormalized, callbacks.sessionSourcePlatforms.lastOrNull())
+
+            server.sendByeAndDisconnectActive()
+            val frame = FrameCodec.readFrame(input)
+            assertNotNull("Platform $wirePlatform must receive BYE frame", frame)
+            assertEquals(MsgType.SESSION_CONTROL, frame!!.type)
+            val ctrl = ProtocolPayloadCodec.decodeSessionControl(frame.payload)
+            assertEquals(SessionControlAction.BYE, ctrl.action)
+            assertEquals(app.getString(expectedByeReasonRes), ctrl.reason)
+            runCatching { sock.close() }
+            waitUntil { callbacks.sessionEvents.lastOrNull() == null }
+        }
+    }
+
+    @Test
+    fun legacyWireHelloWithoutPlatformNullPlatformAndUntrustedDesktopPromptWorkOverTcp() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1) Raw legacy JSON omitting sourcePlatform + empty deviceName -> defaults to ANDROID & WaveBridge Phone
+        run {
+            val beforeCount = callbacks.sessionEvents.size
+            val (sock, input) = openClient()
+            val legacyHelloBytes =
+                """{"deviceId":"dev-1","deviceName":"","codec":"OPUS_20MS","bitrateKbps":256,"latencyProfile":"MUSIC"}"""
+                    .encodeToByteArray()
+            sock.getOutputStream().write(FrameCodec.encode(MsgType.HELLO, legacyHelloBytes))
+            sock.getOutputStream().flush()
+            val ack = ProtocolPayloadCodec.decodeHelloAck(FrameCodec.readFrame(input)!!.payload)
+            assertTrue("Legacy HELLO omitting sourcePlatform must be accepted", ack.accepted)
+            waitUntil { callbacks.sessionEvents.size > beforeCount && callbacks.sessionEvents.lastOrNull() == "WaveBridge Phone" }
+            assertEquals(SourcePlatform.ANDROID, callbacks.sessionSourcePlatforms.lastOrNull())
+
+            server.sendByeAndDisconnectActive()
+            val byeFrame = FrameCodec.readFrame(input)!!
+            val byeCtrl = ProtocolPayloadCodec.decodeSessionControl(byeFrame.payload)
+            assertEquals(app.getString(R.string.tv_ctrl_returned_to_phone), byeCtrl.reason)
+            runCatching { sock.close() }
+            waitUntil { callbacks.sessionEvents.lastOrNull() == null }
+        }
+
+        // 2) Raw JSON with explicit "sourcePlatform": null + whitespace deviceName -> coerces to ANDROID
+        run {
+            val beforeCount = callbacks.sessionEvents.size
+            val (sock, input) = openClient()
+            val nullPlatformBytes =
+                """{"deviceId":"dev-1","deviceName":"   ","codec":"OPUS_20MS","bitrateKbps":256,"latencyProfile":"MUSIC","sourcePlatform":null}"""
+                    .encodeToByteArray()
+            sock.getOutputStream().write(FrameCodec.encode(MsgType.HELLO, nullPlatformBytes))
+            sock.getOutputStream().flush()
+            val ackFrame = FrameCodec.readFrame(input)
+            assertNotNull("Explicit null sourcePlatform must not drop TCP handshake", ackFrame)
+            val ack = ProtocolPayloadCodec.decodeHelloAck(ackFrame!!.payload)
+            assertTrue(ack.accepted)
+            waitUntil { callbacks.sessionEvents.size > beforeCount && callbacks.sessionEvents.lastOrNull() == "WaveBridge Phone" }
+            assertEquals(SourcePlatform.ANDROID, callbacks.sessionSourcePlatforms.lastOrNull())
+
+            server.sendByeAndDisconnectActive()
+            assertNotNull(FrameCodec.readFrame(input))
+            runCatching { sock.close() }
+            waitUntil { callbacks.sessionEvents.lastOrNull() == null }
+        }
+
+        // 3) Untrusted LAN WINDOWS client with blank deviceName -> trust prompt uses WaveBridge Desktop & promotion preserves WINDOWS
+        run {
+            val beforeCount = callbacks.sessionEvents.size
+            val (sock, input) = openClient()
+            sock.getOutputStream().write(
+                FrameCodec.encode(
+                    MsgType.HELLO,
+                    ProtocolPayloadCodec.encodeHello(
+                        HelloPayload(
+                            deviceId = "untrusted-win-lan",
+                            deviceName = "  ",
+                            codec = AudioCodecMode.OPUS_20MS,
+                            sourcePlatform = SourcePlatform.WINDOWS
+                        )
+                    )
+                )
+            )
+            sock.getOutputStream().flush()
+            val ack = ProtocolPayloadCodec.decodeHelloAck(FrameCodec.readFrame(input)!!.payload)
+            assertEquals(ArbitrationState.STANDBY_BUSY, ack.arbitrationState)
+            waitUntil { callbacks.deviceTrustPrompts.any { it.first == "WaveBridge Desktop" } }
+
+            server.respondToTakeover(true)
+            val granted = ProtocolPayloadCodec.decodeSessionControl(FrameCodec.readFrame(input)!!.payload)
+            assertEquals(SessionControlAction.TAKEOVER_GRANTED, granted.action)
+            waitUntil { callbacks.sessionEvents.size > beforeCount && callbacks.sessionEvents.lastOrNull() == "WaveBridge Desktop" }
+            assertEquals(SourcePlatform.WINDOWS, callbacks.sessionSourcePlatforms.lastOrNull())
+
+            server.sendByeAndDisconnectActive()
+            val byeCtrl = ProtocolPayloadCodec.decodeSessionControl(FrameCodec.readFrame(input)!!.payload)
+            assertEquals(app.getString(R.string.tv_ctrl_returned_to_windows), byeCtrl.reason)
+            runCatching { sock.close() }
+            waitUntil { callbacks.sessionEvents.lastOrNull() == null }
         }
     }
 }

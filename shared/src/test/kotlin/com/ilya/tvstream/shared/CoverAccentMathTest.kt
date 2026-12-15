@@ -29,6 +29,20 @@ class CoverAccentMathTest {
         CoverAccentMath.normalizeAmbientPrimaryHsl(ambient)
         assertTrue(ambient[1] <= CoverAccentMath.MAX_AMBIENT_SATURATION + 0.001f)
         assertTrue(ambient[2] <= CoverAccentMath.MAX_AMBIENT_LIGHTNESS + 0.001f)
+
+        assertEquals(0f, CoverAccentMath.hueDistanceDeg(15f, 15f), 0.01f)
+        assertEquals(20f, CoverAccentMath.hueDistanceDeg(350f, 10f), 0.01f)
+        assertEquals(180f, CoverAccentMath.hueDistanceDeg(20f, 200f), 0.01f)
+        assertEquals(135f, CoverAccentMath.hueDistanceDeg(330f, 195f), 0.01f)
+
+        // Rejects washed-out pale off-white/cream (high HSL S near L=0.92, tiny HSV saturation) and same-hue shades
+        assertFalse(CoverAccentMath.isEligibleContrastingAmbient(floatArrayOf(40f, 0.24f, 0.93f), hsvSaturation = 0.04f, accentHue = 330f))
+        assertFalse(CoverAccentMath.isEligibleContrastingAmbient(floatArrayOf(354f, 0.70f, 0.26f), hsvSaturation = 0.82f, accentHue = 358f))
+        // Rejects near-black shadow tint (#0E1A0E -> rgb(14,26,14), L=0.078, S_hsl=0.30, hsvSat=0.46, chroma=0.047)
+        assertFalse(CoverAccentMath.isEligibleContrastingAmbient(floatArrayOf(120f, 0.30f, 0.078f), hsvSaturation = 0.46f, accentHue = 350f))
+        // Accepts genuine dark navy (#141C2A -> rgb(20,28,42), L=0.122, S_hsl=0.355, hsvSat=0.524, chroma=0.086) and slate blue
+        assertTrue(CoverAccentMath.isEligibleContrastingAmbient(floatArrayOf(218f, 0.355f, 0.122f), hsvSaturation = 0.524f, accentHue = 350f))
+        assertTrue(CoverAccentMath.isEligibleContrastingAmbient(floatArrayOf(200f, 0.31f, 0.38f), hsvSaturation = 0.47f, accentHue = 358f))
     }
 
     @Test

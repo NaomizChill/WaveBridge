@@ -9,6 +9,7 @@ import com.ilya.tvstream.shared.audio.VolumeGainMath
 import com.ilya.tvstream.shared.lyrics.LrcParser
 import com.ilya.tvstream.shared.protocol.AudioCodecMode
 import com.ilya.tvstream.shared.protocol.AudioQualityPolicy
+import com.ilya.tvstream.shared.protocol.CustomEqSpec
 import com.ilya.tvstream.shared.protocol.EqPreset
 import com.ilya.tvstream.shared.protocol.HeartbeatPayload
 import com.ilya.tvstream.shared.protocol.LatencyProfile
@@ -19,7 +20,10 @@ import com.ilya.tvstream.shared.protocol.ProfileOrigin
 import com.ilya.tvstream.shared.protocol.ProfileUpdatePayload
 import com.ilya.tvstream.shared.protocol.RemoteAction
 import com.ilya.tvstream.shared.protocol.RemoteCommandPayload
+import com.ilya.tvstream.shared.protocol.SourcePlatform
+import com.ilya.tvstream.shared.protocol.StereoBalancePolicy
 import com.ilya.tvstream.shared.protocol.TvVolumeMode
+import com.ilya.tvstream.shared.protocol.VideoSyncPolicy
 import com.ilya.tvstream.shared.protocol.VolumeControlPayload
 import com.ilya.tvstream.shared.session.ProfileSyncTracker
 import kotlin.math.abs
@@ -42,11 +46,21 @@ object ReceiverFgsTypeResolver {
 
 interface TvCoordinatorEffects {
     fun configureAudio(profile: LatencyProfile, isLanTransport: Boolean, dspConfig: DspConfig)
+    fun configureAudio(
+        profile: LatencyProfile,
+        isLanTransport: Boolean,
+        dspConfig: DspConfig,
+        videoSyncOffsetMs: Int
+    ) {
+        configureAudio(profile, isLanTransport, dspConfig)
+    }
     fun setToslinkKeepAlive(enabled: Boolean)
     fun fadeOutForSleepTimer()
     fun restoreFullGain()
     fun resetAudioBuffer()
     fun sendProfileUpdate(update: ProfileUpdatePayload)
+    fun pushImmediateHeartbeat() {}
+    fun forgetAllTrustedPhones() {}
     fun sendRemoteCommand(cmd: RemoteCommandPayload)
     fun respondToTakeover(accept: Boolean)
     fun disconnectActiveSession() {}
@@ -57,6 +71,15 @@ interface TvCoordinatorEffects {
         artworkBytes: ByteArray?,
         deferPendingArtwork: Boolean = false
     )
+    fun onSessionMediaStateChanged(
+        connected: Boolean,
+        nowPlaying: NowPlayingPayload?,
+        artworkBytes: ByteArray?,
+        deferPendingArtwork: Boolean,
+        sourcePlatform: String
+    ) {
+        onSessionMediaStateChanged(connected, nowPlaying, artworkBytes, deferPendingArtwork)
+    }
     fun onNotificationUpdateNeeded(state: TvReceiverUiState)
     fun setStreamOutputGain(gain: Float)
     fun readSystemVolumeState(): com.ilya.tvstream.receiver.audio.SystemVolumeState
@@ -70,6 +93,20 @@ interface TvCoordinatorEffects {
         volumePercent: Int,
         muted: Boolean
     )
+    fun saveReceiverSettings(
+        autoAmbientEnabled: Boolean,
+        volumeMode: com.ilya.tvstream.shared.protocol.TvVolumeMode,
+        volumePercent: Int,
+        muted: Boolean,
+        lyricsFontSize: LyricsFontSize
+    ) {
+        saveReceiverSettings(autoAmbientEnabled, volumeMode, volumePercent, muted)
+    }
+    fun saveReceiverDspExtras(
+        monoEnabled: Boolean,
+        balance: Float,
+        autoLevelerEnabled: Boolean
+    ) {}
     fun persistHistory(entries: List<HistoryEntry>) {}
     fun saveHistoryThumbnail(artworkHash: String, artworkBytes: ByteArray) {}
     fun clearHistoryStorage() {}
@@ -89,6 +126,11 @@ class TvReceiverCoordinator(
     initialVolumeMode: TvVolumeMode = TvVolumeMode.STREAM_GAIN,
     initialVolumePercent: Int = 100,
     initialVolumeMuted: Boolean = false,
+    initialLyricsFontSize: LyricsFontSize = LyricsFontSize.NORMAL,
+    initialTrustedPhoneCount: Int = 0,
+    initialMonoEnabled: Boolean = false,
+    initialBalance: Float = 0f,
+    initialAutoLevelerEnabled: Boolean = false,
     deferHistoryPersistUntilRestored: Boolean = false
 ) {
     private val _uiState = MutableStateFlow(
@@ -96,12 +138,19 @@ class TvReceiverCoordinator(
             autoAmbientEnabled = initialAutoAmbientEnabled,
             volumeMode = initialVolumeMode,
             volumePercent = initialVolumePercent.coerceIn(0, 100),
-            volumeMuted = initialVolumeMuted
+            volumeMuted = initialVolumeMuted,
+            lyricsFontSize = initialLyricsFontSize,
+            trustedPhoneCount = initialTrustedPhoneCount.coerceAtLeast(0),
+            monoEnabled = initialMonoEnabled,
+            balance = StereoBalancePolicy.clamp(initialBalance),
+            autoLevelerEnabled = initialAutoLevelerEnabled
         )
     )
     val uiState: StateFlow<TvReceiverUiState> = _uiState.asStateFlow()
 
     private val volumeSyncTracker = ProfileSyncTracker(clockWallMs)
+    @Volatile private var lastHandledSleepCommandSeq: Long = 0L
+    @Volatile private var lastHandledAmbientCommandSeq: Long = 0L
 
     fun applyInitialVolumeGain() {
         val initState = _uiState.value
@@ -113,6 +162,7 @@ class TvReceiverCoordinator(
         effects.setStreamOutputGain(gain)
     }
 
+    private val powerStateLock = Any()
     private var lastUserInputElapsedMs: Long = clockElapsedMs()
     private var pausedOrDisconnectedSinceMs: Long = clockElapsedMs()
     private var manualAmbientRequested: Boolean = false
@@ -141,11 +191,17 @@ class TvReceiverCoordinator(
         hasBtPermission: Boolean,
         btAdapterName: String,
         lanIpAddress: String?,
-        pairedPhones: List<String>
+        pairedPhones: List<String>,
+        hasBtAdvertisePermission: Boolean = true,
+        hasPostNotificationsPermission: Boolean = true,
+        canInstallUpdatesPermission: Boolean = true
     ) {
         _uiState.update {
             it.copy(
                 hasBluetoothConnectPermission = hasBtPermission,
+                hasBluetoothAdvertisePermission = hasBtAdvertisePermission,
+                hasPostNotificationsPermission = hasPostNotificationsPermission,
+                canInstallUpdatesPermission = canInstallUpdatesPermission,
                 btAdapterName = btAdapterName,
                 lanIpAddress = lanIpAddress,
                 pairedPhones = pairedPhones
@@ -228,66 +284,83 @@ class TvReceiverCoordinator(
 
     fun tickOneSecond() {
         val now = clockElapsedMs()
-        val cur = _uiState.value
-        val playing = cur.isConnected && (cur.nowPlaying?.isPlaying ?: effects.isAudioRecentlyAudible(now))
+        var sleepExpiredNow = false
+        synchronized(powerStateLock) {
+            val cur = _uiState.value
+            val playing = cur.isConnected && (cur.nowPlaying?.isPlaying ?: effects.isAudioRecentlyAudible(now))
 
-        if (playing) {
-            pausedOrDisconnectedSinceMs = now
-        }
-
-        val sleepRemaining = sleepTargetElapsedMs?.let { target ->
-            val rem = ((target - now) / 1000L).toInt().coerceAtLeast(0)
-            if (rem == 0) {
-                sleepTargetElapsedMs = null
-                effects.fadeOutForSleepTimer()
-                sendRemoteCommand(RemoteCommandPayload(RemoteAction.PAUSE), fromUserInput = false)
-                _uiState.update { it.copy(sleepTimerMinutes = null, sleepRemainingSec = 0) }
-                0
-            } else {
-                rem
+            if (playing) {
+                pausedOrDisconnectedSinceMs = now
             }
-        } ?: 0
 
-        val allowAutoAmbient = !(playing && cur.nowPlaying?.mediaKind == MediaKind.VIDEO)
-        val power = ReceiverPowerPolicy.evaluate(
-            isConnected = cur.isConnected,
-            isActivelyPlaying = playing,
-            elapsedSinceInputMs = now - lastUserInputElapsedMs,
-            elapsedSincePausedOrDisconnectedMs = now - pausedOrDisconnectedSinceMs,
-            manualAmbientRequested = manualAmbientRequested,
-            allowAutoAmbient = allowAutoAmbient,
-            autoAmbientEnabled = cur.autoAmbientEnabled
-        )
-        if (!power.keepScreenOn) {
-            manualAmbientRequested = false
-        }
-        if (power.isAmbientClock != cur.isAmbientClock ||
-            power.keepScreenOn != cur.keepScreenOn ||
-            sleepRemaining != cur.sleepRemainingSec
-        ) {
-            _uiState.update {
-                it.copy(
-                    isAmbientClock = power.isAmbientClock,
-                    keepScreenOn = power.keepScreenOn,
-                    sleepRemainingSec = sleepRemaining
-                )
+            val sleepRemaining = sleepTargetElapsedMs?.let { target ->
+                val rem = ((target - now) / 1000L).toInt().coerceAtLeast(0)
+                if (rem == 0) {
+                    sleepTargetElapsedMs = null
+                    sleepExpiredNow = true
+                    _uiState.update { it.copy(sleepTimerMinutes = null, sleepRemainingSec = 0) }
+                    0
+                } else {
+                    rem
+                }
+            } ?: 0
+
+            val allowAutoAmbient = !(playing && cur.nowPlaying?.mediaKind == MediaKind.VIDEO)
+            val power = ReceiverPowerPolicy.evaluate(
+                isConnected = cur.isConnected,
+                isActivelyPlaying = playing,
+                elapsedSinceInputMs = now - lastUserInputElapsedMs,
+                elapsedSincePausedOrDisconnectedMs = now - pausedOrDisconnectedSinceMs,
+                manualAmbientRequested = manualAmbientRequested,
+                allowAutoAmbient = allowAutoAmbient,
+                autoAmbientEnabled = cur.autoAmbientEnabled
+            )
+            if (!power.keepScreenOn) {
+                manualAmbientRequested = false
             }
+            if (power.isAmbientClock != cur.isAmbientClock ||
+                power.keepScreenOn != cur.keepScreenOn ||
+                sleepRemaining != cur.sleepRemainingSec
+            ) {
+                _uiState.update {
+                    it.copy(
+                        isAmbientClock = power.isAmbientClock,
+                        keepScreenOn = power.keepScreenOn,
+                        sleepRemainingSec = sleepRemaining
+                    )
+                }
+            }
+        }
+        if (sleepExpiredNow) {
+            effects.fadeOutForSleepTimer()
+            sendRemoteCommand(RemoteCommandPayload(RemoteAction.PAUSE), fromUserInput = false)
         }
     }
 
     fun notifyUserInput() {
-        lastUserInputElapsedMs = clockElapsedMs()
-        if (manualAmbientRequested || _uiState.value.isAmbientClock) {
-            manualAmbientRequested = false
-            lastSpectrumEmitElapsedMs = 0L
-            lastDiagnosticsEmitElapsedMs = 0L
-            _uiState.update { it.copy(isAmbientClock = false, keepScreenOn = true) }
+        val pushUpdate = synchronized(powerStateLock) {
+            lastUserInputElapsedMs = clockElapsedMs()
+            if (manualAmbientRequested || _uiState.value.isAmbientClock) {
+                manualAmbientRequested = false
+                lastSpectrumEmitElapsedMs = 0L
+                lastDiagnosticsEmitElapsedMs = 0L
+                _uiState.update { it.copy(isAmbientClock = false, keepScreenOn = true) }
+                true
+            } else {
+                false
+            }
+        }
+        if (pushUpdate) {
+            effects.pushImmediateHeartbeat()
         }
     }
 
     fun enableAmbientClockNow() {
-        manualAmbientRequested = true
-        _uiState.update { it.copy(isAmbientClock = true, keepScreenOn = true) }
+        synchronized(powerStateLock) {
+            manualAmbientRequested = true
+            _uiState.update { it.copy(isAmbientClock = true, keepScreenOn = true) }
+        }
+        effects.pushImmediateHeartbeat()
     }
 
     fun restoreHistory(persistedEntries: List<HistoryEntry>) {
@@ -376,7 +449,8 @@ class TvReceiverCoordinator(
                         connected = updatedState.isConnected,
                         nowPlaying = np,
                         artworkBytes = if (deferArt) null else updatedState.artworkBytes,
-                        deferPendingArtwork = deferArt
+                        deferPendingArtwork = deferArt,
+                        sourcePlatform = updatedState.connectedSourcePlatform
                     )
                 }
                 pos
@@ -396,7 +470,36 @@ class TvReceiverCoordinator(
     fun selectEqPreset(preset: EqPreset) {
         notifyUserInput()
         val nightDrc = if (preset == EqPreset.NIGHT_EQ) true else _uiState.value.nightModeDrcEnabled
-        applyLocalAndSyncProfile { it.copy(eqPreset = preset, nightModeDrcEnabled = nightDrc) }
+        applyLocalAndSyncProfile {
+            it.copy(
+                eqPreset = preset,
+                customEqEnabled = false,
+                nightModeDrcEnabled = nightDrc
+            )
+        }
+    }
+
+    fun selectCustomEq() {
+        notifyUserInput()
+        applyLocalAndSyncProfile {
+            it.copy(customEqEnabled = true)
+        }
+    }
+
+    fun setLyricsFontSize(size: LyricsFontSize) {
+        notifyUserInput()
+        val updated = _uiState.updateAndGet { it.copy(lyricsFontSize = size) }
+        persistSettings(updated)
+    }
+
+    fun forgetTrustedPhones() {
+        notifyUserInput()
+        effects.forgetAllTrustedPhones()
+        _uiState.update { it.copy(trustedPhoneCount = 0) }
+    }
+
+    fun onTrustedPhonesChanged(count: Int) {
+        _uiState.update { it.copy(trustedPhoneCount = count.coerceAtLeast(0)) }
     }
 
     fun setNightDrcEnabled(enabled: Boolean) {
@@ -407,6 +510,27 @@ class TvReceiverCoordinator(
     fun setLoudnessEnabled(enabled: Boolean) {
         notifyUserInput()
         applyLocalAndSyncProfile { it.copy(loudnessEnabled = enabled) }
+    }
+
+    fun setMonoEnabled(enabled: Boolean) {
+        notifyUserInput()
+        applyLocalAndSyncProfile { it.copy(monoEnabled = enabled) }
+        persistSettings(_uiState.value)
+    }
+
+    fun stepBalance(delta: Float, resetToCenter: Boolean = false) {
+        notifyUserInput()
+        applyLocalAndSyncProfile { cur ->
+            val nextBal = if (resetToCenter) 0f else StereoBalancePolicy.step(cur.balance, delta)
+            cur.copy(balance = nextBal)
+        }
+        persistSettings(_uiState.value)
+    }
+
+    fun setAutoLevelerEnabled(enabled: Boolean) {
+        notifyUserInput()
+        applyLocalAndSyncProfile { it.copy(autoLevelerEnabled = enabled) }
+        persistSettings(_uiState.value)
     }
 
     fun setLatencyProfile(profile: LatencyProfile) {
@@ -426,14 +550,16 @@ class TvReceiverCoordinator(
     }
 
     fun setAutoAmbientEnabled(enabled: Boolean) {
-        lastUserInputElapsedMs = clockElapsedMs()
-        val updated = _uiState.updateAndGet { cur ->
-            val nextAmbient = if (enabled) cur.isAmbientClock else manualAmbientRequested && cur.isAmbientClock
-            cur.copy(
-                autoAmbientEnabled = enabled,
-                isAmbientClock = nextAmbient,
-                keepScreenOn = true
-            )
+        val updated = synchronized(powerStateLock) {
+            lastUserInputElapsedMs = clockElapsedMs()
+            _uiState.updateAndGet { cur ->
+                val nextAmbient = if (enabled) cur.isAmbientClock else manualAmbientRequested && cur.isAmbientClock
+                cur.copy(
+                    autoAmbientEnabled = enabled,
+                    isAmbientClock = nextAmbient,
+                    keepScreenOn = true
+                )
+            }
         }
         persistSettings(updated)
     }
@@ -502,10 +628,14 @@ class TvReceiverCoordinator(
     fun setSleepTimerMinutes(minutes: Int?) {
         notifyUserInput()
         effects.restoreFullGain()
-        sleepTargetElapsedMs = minutes?.let { clockElapsedMs() + it * 60_000L }
-        _uiState.update {
-            it.copy(sleepTimerMinutes = minutes, sleepRemainingSec = (minutes ?: 0) * 60)
+        val sanitized = minutes?.takeIf { it > 0 }?.coerceIn(1, 240)
+        synchronized(powerStateLock) {
+            sleepTargetElapsedMs = sanitized?.let { clockElapsedMs() + it * 60_000L }
+            _uiState.update {
+                it.copy(sleepTimerMinutes = sanitized, sleepRemainingSec = (sanitized ?: 0) * 60)
+            }
         }
+        effects.pushImmediateHeartbeat()
     }
 
     fun respondToTakeover(accept: Boolean) {
@@ -541,8 +671,14 @@ class TvReceiverCoordinator(
             dspConfig = DspConfig(
                 eqPreset = updated.eqPreset,
                 nightModeDrcEnabled = updated.nightModeDrcEnabled,
-                loudnessEnabled = updated.loudnessEnabled
-            )
+                loudnessEnabled = updated.loudnessEnabled,
+                customEqEnabled = updated.customEqEnabled,
+                customEqBandsDb = updated.customEqBandsDb,
+                monoEnabled = updated.monoEnabled,
+                balance = updated.balance,
+                autoLevelerEnabled = updated.autoLevelerEnabled
+            ),
+            videoSyncOffsetMs = updated.videoSyncOffsetMs
         )
         val rev = profileTracker.nextOutgoingRevision()
         effects.sendProfileUpdate(
@@ -554,7 +690,13 @@ class TvReceiverCoordinator(
                 bitrateKbps = updated.bitrateKbps,
                 eqPreset = updated.eqPreset,
                 nightModeDrcEnabled = updated.nightModeDrcEnabled,
-                loudnessEnabled = updated.loudnessEnabled
+                loudnessEnabled = updated.loudnessEnabled,
+                customEqEnabled = updated.customEqEnabled,
+                customEqBandsDb = CustomEqSpec.normalizeBands(updated.customEqBandsDb),
+                videoSyncOffsetMs = VideoSyncPolicy.clampOffsetMs(updated.videoSyncOffsetMs),
+                monoEnabled = updated.monoEnabled,
+                balance = StereoBalancePolicy.clamp(updated.balance),
+                autoLevelerEnabled = updated.autoLevelerEnabled
             )
         )
     }
@@ -564,17 +706,21 @@ class TvReceiverCoordinator(
         isLan: Boolean,
         latencyProfile: LatencyProfile,
         bitrateKbps: Int,
-        codecLabel: String
+        codecLabel: String,
+        sourcePlatform: String = SourcePlatform.ANDROID
     ) {
         val connected = activeDeviceName != null
+        val normalizedPlatform = if (connected) {
+            SourcePlatform.normalizeWireValue(sourcePlatform)
+        } else {
+            SourcePlatform.ANDROID
+        }
         val now = clockElapsedMs()
-        pausedOrDisconnectedSinceMs = now
         if (connected) {
             effects.restoreFullGain()
         } else {
             effects.resetAudioBuffer()
             effects.cancelPendingArtworkTimeout()
-            manualAmbientRequested = false
             synchronized(artworkLock) {
                 displayedArtworkHash = null
                 pendingArtworkHash = null
@@ -586,43 +732,75 @@ class TvReceiverCoordinator(
             lastDiagnosticsEmitElapsedMs = 0L
         }
 
-        val nextState = _uiState.updateAndGet { prev ->
-            val effectiveProfile = if (connected) latencyProfile else prev.latencyProfile
-            val prefBitrate = if (connected && bitrateKbps in AudioQualityPolicy.SUPPORTED_BITRATES_KBPS) {
-                bitrateKbps
-            } else {
-                prev.bitrateKbps
+        val nextState = synchronized(powerStateLock) {
+            pausedOrDisconnectedSinceMs = now
+            val wasConnected = _uiState.value.isConnected
+            if (!connected) {
+                manualAmbientRequested = false
+                lastHandledSleepCommandSeq = 0L
+                lastHandledAmbientCommandSeq = 0L
+            } else if (!wasConnected) {
+                lastUserInputElapsedMs = now
+                lastSpectrumEmitElapsedMs = 0L
+                lastDiagnosticsEmitElapsedMs = 0L
             }
-            val activeCodec = AudioQualityPolicy.resolveCodec(isLan, effectiveProfile, prefBitrate)
-            val effectiveRate = if (!connected) {
-                0
-            } else {
-                AudioQualityPolicy.effectiveBitrateKbps(
-                    activeCodec,
-                    if (bitrateKbps > 0) bitrateKbps else prefBitrate
+            _uiState.updateAndGet { prev ->
+                val effectiveProfile = if (connected) latencyProfile else prev.latencyProfile
+                val prefBitrate = if (connected && bitrateKbps in AudioQualityPolicy.SUPPORTED_BITRATES_KBPS) {
+                    bitrateKbps
+                } else {
+                    prev.bitrateKbps
+                }
+                val activeCodec = AudioQualityPolicy.resolveCodec(isLan, effectiveProfile, prefBitrate)
+                val effectiveRate = if (!connected) {
+                    0
+                } else {
+                    AudioQualityPolicy.effectiveBitrateKbps(
+                        activeCodec,
+                        if (bitrateKbps > 0) bitrateKbps else prefBitrate
+                    )
+                }
+                val effectiveLabel = if (!connected && codecLabel == "-") "-" else AudioQualityPolicy.formatCodecLabel(activeCodec)
+                val nextAmbientClock = when {
+                    !connected -> false
+                    !wasConnected && !manualAmbientRequested -> false
+                    else -> prev.isAmbientClock
+                }
+                val nextKeepScreenOn = if (connected) true else prev.keepScreenOn
+                prev.copy(
+                    isConnected = connected,
+                    connectedDeviceName = activeDeviceName,
+                    connectedSourcePlatform = normalizedPlatform,
+                    latencyProfile = effectiveProfile,
+                    bitrateKbps = prefBitrate,
+                    isAmbientClock = nextAmbientClock,
+                    keepScreenOn = nextKeepScreenOn,
+                    nowPlaying = if (connected) prev.nowPlaying else null,
+                    artworkBytes = if (connected) prev.artworkBytes else null,
+                    lyrics = if (connected) prev.lyrics else null,
+                    lyricsOffsetMs = if (connected) prev.lyricsOffsetMs else 0L,
+                    diagnostics = prev.diagnostics.copy(
+                        transportName = if (!connected) "" else if (isLan) "LAN TCP" else "BT RFCOMM",
+                        bitrateKbps = effectiveRate,
+                        codecName = effectiveLabel
+                    )
                 )
             }
-            val effectiveLabel = if (!connected && codecLabel == "-") "-" else AudioQualityPolicy.formatCodecLabel(activeCodec)
-            prev.copy(
-                isConnected = connected,
-                connectedDeviceName = activeDeviceName,
-                latencyProfile = effectiveProfile,
-                bitrateKbps = prefBitrate,
-                nowPlaying = if (connected) prev.nowPlaying else null,
-                artworkBytes = if (connected) prev.artworkBytes else null,
-                lyrics = if (connected) prev.lyrics else null,
-                lyricsOffsetMs = if (connected) prev.lyricsOffsetMs else 0L,
-                diagnostics = prev.diagnostics.copy(
-                    transportName = if (!connected) "" else if (isLan) "LAN TCP" else "BT RFCOMM",
-                    bitrateKbps = effectiveRate,
-                    codecName = effectiveLabel
-                )
-            )
         }
         effects.configureAudio(
             nextState.latencyProfile,
             isLan,
-            DspConfig(nextState.eqPreset, nextState.nightModeDrcEnabled, nextState.loudnessEnabled)
+            DspConfig(
+                eqPreset = nextState.eqPreset,
+                nightModeDrcEnabled = nextState.nightModeDrcEnabled,
+                loudnessEnabled = nextState.loudnessEnabled,
+                customEqEnabled = nextState.customEqEnabled,
+                customEqBandsDb = nextState.customEqBandsDb,
+                monoEnabled = nextState.monoEnabled,
+                balance = nextState.balance,
+                autoLevelerEnabled = nextState.autoLevelerEnabled
+            ),
+            nextState.videoSyncOffsetMs
         )
         val deferArtOnConnect = connected && synchronized(artworkLock) {
             pendingArtworkHash != null && nextState.nowPlaying?.artworkHash == pendingArtworkHash
@@ -631,7 +809,8 @@ class TvReceiverCoordinator(
             connected = connected,
             nowPlaying = nextState.nowPlaying,
             artworkBytes = if (deferArtOnConnect) null else nextState.artworkBytes,
-            deferPendingArtwork = deferArtOnConnect
+            deferPendingArtwork = deferArtOnConnect,
+            sourcePlatform = nextState.connectedSourcePlatform
         )
         effects.onNotificationUpdateNeeded(nextState)
         if (connected) {
@@ -841,7 +1020,8 @@ class TvReceiverCoordinator(
             connected = next.isConnected,
             nowPlaying = next.nowPlaying,
             artworkBytes = sessionArt,
-            deferPendingArtwork = isDeferringArtwork
+            deferPendingArtwork = isDeferringArtwork,
+            sourcePlatform = next.connectedSourcePlatform
         )
         effects.onNotificationUpdateNeeded(next)
     }
@@ -907,7 +1087,8 @@ class TvReceiverCoordinator(
                 connected = next.isConnected,
                 nowPlaying = next.nowPlaying,
                 artworkBytes = bytes,
-                deferPendingArtwork = false
+                deferPendingArtwork = false,
+                sourcePlatform = next.connectedSourcePlatform
             )
         }
     }
@@ -940,7 +1121,8 @@ class TvReceiverCoordinator(
                 connected = next.isConnected,
                 nowPlaying = next.nowPlaying,
                 artworkBytes = next.artworkBytes,
-                deferPendingArtwork = false
+                deferPendingArtwork = false,
+                sourcePlatform = next.connectedSourcePlatform
             )
             effects.onNotificationUpdateNeeded(next)
         }
@@ -980,6 +1162,21 @@ class TvReceiverCoordinator(
 
     fun onVolumeControlReceived(payload: VolumeControlPayload) {
         if (!volumeSyncTracker.acceptRevision(payload.revision)) return
+        if (!payload.applyVolumeLevel) {
+            val prev = _uiState.value
+            val sys = effects.readSystemVolumeState()
+            val targetPercent = if (payload.mode == TvVolumeMode.SYSTEM && !sys.isFixed) sys.effectivePercent else prev.volumePercent
+            val targetMuted = if (payload.mode == TvVolumeMode.SYSTEM && !sys.isFixed) sys.muted else prev.volumeMuted
+            applyVolumeChange(
+                mode = payload.mode,
+                percent = targetPercent,
+                muted = targetMuted,
+                applyToSystemAudio = false,
+                persist = payload.mode != prev.volumeMode,
+                broadcastToSender = true
+            )
+            return
+        }
         applyVolumeChange(
             mode = payload.mode,
             percent = payload.volumePercent.coerceIn(0, 100),
@@ -1047,23 +1244,42 @@ class TvReceiverCoordinator(
             autoAmbientEnabled = state.autoAmbientEnabled,
             volumeMode = state.volumeMode,
             volumePercent = state.volumePercent,
-            muted = state.volumeMuted
+            muted = state.volumeMuted,
+            lyricsFontSize = state.lyricsFontSize
+        )
+        effects.saveReceiverDspExtras(
+            monoEnabled = state.monoEnabled,
+            balance = state.balance,
+            autoLevelerEnabled = state.autoLevelerEnabled
         )
     }
 
     fun onProfileUpdateReceived(update: ProfileUpdatePayload) {
         if (!profileTracker.acceptIncoming(update)) return
         val isLan = _uiState.value.diagnostics.transportName.startsWith("LAN")
+        val normalizedBands = if (update.customEqBandsDb.isNotEmpty()) {
+            CustomEqSpec.normalizeBands(update.customEqBandsDb)
+        } else {
+            _uiState.value.customEqBandsDb
+        }
+        val clampedOffsetMs = VideoSyncPolicy.clampOffsetMs(update.videoSyncOffsetMs)
+        val clampedBalance = StereoBalancePolicy.clamp(update.balance)
         effects.configureAudio(
             profile = update.latencyProfile,
             isLanTransport = isLan,
             dspConfig = DspConfig(
                 eqPreset = update.eqPreset,
                 nightModeDrcEnabled = update.nightModeDrcEnabled,
-                loudnessEnabled = update.loudnessEnabled
-            )
+                loudnessEnabled = update.loudnessEnabled,
+                customEqEnabled = update.customEqEnabled,
+                customEqBandsDb = normalizedBands,
+                monoEnabled = update.monoEnabled,
+                balance = clampedBalance,
+                autoLevelerEnabled = update.autoLevelerEnabled
+            ),
+            videoSyncOffsetMs = clampedOffsetMs
         )
-        _uiState.update { prev ->
+        val saved = _uiState.updateAndGet { prev ->
             val prefRate = if (update.bitrateKbps in AudioQualityPolicy.SUPPORTED_BITRATES_KBPS) {
                 update.bitrateKbps
             } else {
@@ -1075,13 +1291,47 @@ class TvReceiverCoordinator(
                 latencyProfile = update.latencyProfile,
                 bitrateKbps = prefRate,
                 eqPreset = update.eqPreset,
+                customEqEnabled = update.customEqEnabled,
+                customEqBandsDb = normalizedBands,
                 nightModeDrcEnabled = update.nightModeDrcEnabled,
                 loudnessEnabled = update.loudnessEnabled,
+                videoSyncOffsetMs = clampedOffsetMs,
+                monoEnabled = update.monoEnabled,
+                balance = clampedBalance,
+                autoLevelerEnabled = update.autoLevelerEnabled,
                 diagnostics = prev.diagnostics.copy(
                     bitrateKbps = diagBitrate,
                     codecName = AudioQualityPolicy.formatCodecLabel(resolvedCodec)
                 )
             )
+        }
+        persistSettings(saved)
+    }
+
+    fun onRemoteHeartbeatCommands(ping: HeartbeatPayload) {
+        synchronized(powerStateLock) {
+            if (ping.tvSleepCommandSeq > lastHandledSleepCommandSeq && ping.tvSleepCommandMinutes != null) {
+                lastHandledSleepCommandSeq = ping.tvSleepCommandSeq
+                val targetMin = ping.tvSleepCommandMinutes?.takeIf { it > 0 }?.coerceIn(1, 240)
+                effects.restoreFullGain()
+                sleepTargetElapsedMs = targetMin?.let { clockElapsedMs() + it * 60_000L }
+                _uiState.update {
+                    it.copy(sleepTimerMinutes = targetMin, sleepRemainingSec = (targetMin ?: 0) * 60)
+                }
+            }
+            if (ping.tvAmbientCommandSeq > lastHandledAmbientCommandSeq && ping.tvAmbientCommandActive != null) {
+                lastHandledAmbientCommandSeq = ping.tvAmbientCommandSeq
+                if (ping.tvAmbientCommandActive == true) {
+                    manualAmbientRequested = true
+                    _uiState.update { it.copy(isAmbientClock = true, keepScreenOn = true) }
+                } else {
+                    manualAmbientRequested = false
+                    lastUserInputElapsedMs = clockElapsedMs()
+                    lastSpectrumEmitElapsedMs = 0L
+                    lastDiagnosticsEmitElapsedMs = 0L
+                    _uiState.update { it.copy(isAmbientClock = false, keepScreenOn = true) }
+                }
+            }
         }
     }
 
@@ -1106,7 +1356,8 @@ class TvReceiverCoordinator(
     }
 
     fun buildHeartbeatStats(jb: JitterBufferStats, audioTrackLatencyMs: Int = 0): HeartbeatPayload {
-        val diag = _uiState.value.diagnostics
+        val state = _uiState.value
+        val diag = state.diagnostics
         return HeartbeatPayload(
             clientTimeMs = clockWallMs(),
             jitterBufferMs = jb.currentFillMs,
@@ -1115,7 +1366,10 @@ class TvReceiverCoordinator(
             underruns = jb.underruns,
             transportName = diag.transportName,
             activeCodec = diag.codecName,
-            audioTrackLatencyMs = audioTrackLatencyMs
+            audioTrackLatencyMs = audioTrackLatencyMs,
+            tvAmbientClockActive = state.isAmbientClock,
+            tvSleepTimerMinutes = state.sleepTimerMinutes ?: 0,
+            tvSleepRemainingSec = state.sleepRemainingSec
         )
     }
 

@@ -31,6 +31,7 @@ import com.ilya.tvstream.shared.protocol.RemoteAction
 import com.ilya.tvstream.shared.protocol.RemoteCommandPayload
 import com.ilya.tvstream.shared.protocol.SessionControlAction
 import com.ilya.tvstream.shared.protocol.SessionControlPayload
+import com.ilya.tvstream.shared.protocol.SourcePlatform
 import com.ilya.tvstream.shared.protocol.TvVolumeMode
 import com.ilya.tvstream.shared.protocol.VolumeControlPayload
 import java.io.BufferedInputStream
@@ -140,7 +141,13 @@ class PhoneTransportLoopbackTest {
             // 1) Accept initial "BT" link
             val btSock = serverSocket.accept()
             val btIn = BufferedInputStream(btSock.getInputStream())
-            val helloBt = ProtocolPayloadCodec.decodeHello(FrameCodec.readFrame(btIn)!!.payload)
+            val btHelloPayload = FrameCodec.readFrame(btIn)!!.payload
+            assertTrue(
+                "Initial HELLO wire frame must explicitly include sourcePlatform=ANDROID",
+                btHelloPayload.decodeToString().contains("\"sourcePlatform\":\"ANDROID\"")
+            )
+            val helloBt = ProtocolPayloadCodec.decodeHello(btHelloPayload)
+            assertEquals(SourcePlatform.ANDROID, helloBt.sourcePlatform)
             assertFalse(helloBt.isHandover)
 
             btSock.getOutputStream().write(
@@ -163,7 +170,13 @@ class PhoneTransportLoopbackTest {
             // 2) Accept handover TCP link
             val lanSock = serverSocket.accept()
             val lanIn = BufferedInputStream(lanSock.getInputStream())
-            val helloLan = ProtocolPayloadCodec.decodeHello(FrameCodec.readFrame(lanIn)!!.payload)
+            val lanHelloPayload = FrameCodec.readFrame(lanIn)!!.payload
+            assertTrue(
+                "Handover HELLO wire frame must explicitly include sourcePlatform=ANDROID",
+                lanHelloPayload.decodeToString().contains("\"sourcePlatform\":\"ANDROID\"")
+            )
+            val helloLan = ProtocolPayloadCodec.decodeHello(lanHelloPayload)
+            assertEquals(SourcePlatform.ANDROID, helloLan.sourcePlatform)
             assertTrue(helloLan.isHandover)
 
             lanSock.getOutputStream().write(
@@ -1181,5 +1194,84 @@ class PhoneTransportLoopbackTest {
         mgr3.stop()
         checkThread.join(2_000L)
         checkSrv.close()
+    }
+
+    @Test
+    fun sendsRemoteSleepAndAmbientCommandsOverHeartbeatAndClearsLanAuthSecret() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = app.getSharedPreferences("auth_reset_${System.nanoTime()}", Context.MODE_PRIVATE)
+        val store = com.ilya.tvstream.sender.transport.SharedPreferencesLanAuthSecretStore(prefs)
+        val key = com.ilya.tvstream.sender.transport.PhoneTransportManager.secretStoreKey("Living Room TV", "192.168.1.10")
+        val secret = com.ilya.tvstream.shared.protocol.ProtocolAuth.generateSecretHex()
+        store.saveSecret(key, secret)
+        assertEquals(secret, store.getSecret(key))
+        store.clearSecret(key)
+        org.junit.Assert.assertNull(store.getSecret(key))
+        store.saveSecret(key, secret)
+        store.clearAll()
+        org.junit.Assert.assertNull(store.getSecret(key))
+
+        val receivedHeartbeats = CopyOnWriteArrayList<HeartbeatPayload>()
+        val srvThread = Thread {
+            val s = serverSocket.accept()
+            val input = BufferedInputStream(s.getInputStream())
+            ProtocolPayloadCodec.decodeHello(FrameCodec.readFrame(input)!!.payload)
+            s.getOutputStream().write(
+                FrameCodec.encode(
+                    MsgType.HELLO_ACK,
+                    ProtocolPayloadCodec.encodeHelloAck(
+                        HelloAckPayload(true, "s-cmd", "Living Room TV", ArbitrationState.ACTIVE)
+                    )
+                )
+            )
+            s.getOutputStream().flush()
+            while (true) {
+                val frame = runCatching { FrameCodec.readFrame(input) }.getOrNull() ?: break
+                if (frame.type == MsgType.HEARTBEAT_PING) {
+                    val ping = ProtocolPayloadCodec.decodeHeartbeat(frame.payload)
+                    receivedHeartbeats += ping
+                    if (ping.tvSleepCommandMinutes == 30) {
+                        val pong = HeartbeatPayload(
+                            clientTimeMs = ping.clientTimeMs,
+                            tvAmbientClockActive = true,
+                            tvSleepTimerMinutes = 30,
+                            tvSleepRemainingSec = 1800
+                        )
+                        s.getOutputStream().write(FrameCodec.encode(MsgType.HEARTBEAT_PONG, ProtocolPayloadCodec.encodeHeartbeat(pong)))
+                        s.getOutputStream().flush()
+                    }
+                }
+            }
+            s.close()
+        }.apply { start() }
+
+        val cb = RecordingCallbacks()
+        val realConnector = com.ilya.tvstream.sender.transport.AndroidTransportConnector(app)
+        val mgr = PhoneTransportManager(
+            context = app,
+            scope = scope,
+            deviceId = "sender-cmd",
+            callbacks = cb,
+            connector = object : TransportConnector {
+                override fun connectTcp(host: String, port: Int, onPendingOpen: (Closeable) -> Unit) =
+                    realConnector.connectTcp("127.0.0.1", serverSocket.localPort, onPendingOpen)
+                override fun connectBluetooth(btAddress: String, onPendingOpen: (Closeable) -> Unit): LinkTransport? = null
+            },
+            clockElapsedMs = { elapsedMs.get() },
+            clockWallMs = { wallMs.get() }
+        )
+        mgr.configure(TransportModeSetting.LAN_ONLY, null, "127.0.0.1", serverSocket.localPort, LatencyProfile.MUSIC, AudioCodecMode.OPUS_20MS, 192, false)
+        mgr.startConnecting()
+        waitUntil { cb.connected.isNotEmpty() }
+
+        mgr.sendRemoteTvAmbientCommand(true)
+        mgr.sendRemoteTvSleepCommand(30)
+
+        waitUntil { cb.pongs.any { it.second.tvSleepTimerMinutes == 30 && it.second.tvAmbientClockActive } }
+        assertTrue(receivedHeartbeats.any { it.tvAmbientCommandSeq > 0L && it.tvAmbientCommandActive == true })
+        assertTrue(receivedHeartbeats.any { it.tvSleepCommandSeq > 0L && it.tvSleepCommandMinutes == 30 })
+
+        mgr.stop()
+        srvThread.join(2_000L)
     }
 }

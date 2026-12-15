@@ -11,6 +11,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -308,5 +309,23 @@ class PcmOutputEngineTest {
         assertEquals(1, sinks.single().writes)
         assertEquals(1920, sinks.single().writtenSizes.single())
         assertEquals(Short.MAX_VALUE.toInt(), sinks.single().writtenPeaks.single())
+    }
+
+    @Test
+    fun pushDecodedFrameWithExplicitSampleCountSupportsScratchSliceReuse() {
+        val buf = com.ilya.tvstream.shared.audio.AdaptiveJitterBuffer().apply {
+            configure(LatencyProfile.MUSIC, isLanTransport = true)
+        }
+        val scratch = ShortArray(4096) { 9_999 }
+        for (i in 0 until 1920) {
+            scratch[i] = 1_234
+        }
+        for (seq in 0L until 8L) {
+            buf.pushDecodedFrame(seq, scratch, 20, 0, sampleCount = 1920)
+        }
+        val polled = buf.pollFrame()
+        assertNotNull(polled)
+        assertEquals(1920, polled!!.size)
+        assertTrue("Tail must contain valid decoded sample not overwritten sentinel", polled[1919] == 1_234.toShort())
     }
 }

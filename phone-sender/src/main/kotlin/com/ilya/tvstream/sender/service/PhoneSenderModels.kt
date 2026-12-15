@@ -1,5 +1,8 @@
 package com.ilya.tvstream.sender.service
 
+import com.ilya.tvstream.sender.capture.AudioAppFilterMode
+import com.ilya.tvstream.sender.shizuku.ShizukuPermissionGrantReport
+import com.ilya.tvstream.shared.protocol.CustomEqSpec
 import com.ilya.tvstream.shared.protocol.EqPreset
 import com.ilya.tvstream.shared.protocol.LatencyProfile
 import com.ilya.tvstream.shared.protocol.LyricsPayload
@@ -53,8 +56,17 @@ data class PhoneSenderUiState(
     val latencyProfile: LatencyProfile = LatencyProfile.MUSIC,
     val bitrateKbps: Int = 192,
     val eqPreset: EqPreset = EqPreset.ORIGINAL,
+    val customEqEnabled: Boolean = false,
+    val customEqBandsDb: List<Float> = CustomEqSpec.ZERO_BANDS_DB,
     val nightModeDrcEnabled: Boolean = false,
     val loudnessEnabled: Boolean = false,
+    val videoSyncOffsetMs: Int = 0,
+    val monoEnabled: Boolean = false,
+    val balance: Float = 0f,
+    val autoLevelerEnabled: Boolean = false,
+    val tvAmbientClockActive: Boolean = false,
+    val tvSleepTimerMinutes: Int = 0,
+    val tvSleepRemainingSec: Int = 0,
     val pauseOnCallEnabled: Boolean = true,
     val autoDndEnabled: Boolean = false,
     val nowPlaying: NowPlayingPayload? = null,
@@ -76,6 +88,10 @@ data class PhoneSenderUiState(
     val hasAccessibilityVolumeAccess: Boolean = false,
     val shizukuMmapSilenceHint: Boolean = false,
     val isReacquiringShizukuAudio: Boolean = false,
+    val shizukuPermReport: ShizukuPermissionGrantReport? = null,
+    val isGrantingShizukuPermissions: Boolean = false,
+    val audioAppFilterMode: AudioAppFilterMode = AudioAppFilterMode.ALL_MEDIA,
+    val audioAppFilterPackages: Set<String> = emptySet(),
     val diagnostics: PhoneDiagnosticsUi = PhoneDiagnosticsUi()
 ) {
     override fun equals(other: Any?): Boolean {
@@ -97,8 +113,17 @@ data class PhoneSenderUiState(
             latencyProfile == other.latencyProfile &&
             bitrateKbps == other.bitrateKbps &&
             eqPreset == other.eqPreset &&
+            customEqEnabled == other.customEqEnabled &&
+            customEqBandsDb == other.customEqBandsDb &&
             nightModeDrcEnabled == other.nightModeDrcEnabled &&
             loudnessEnabled == other.loudnessEnabled &&
+            videoSyncOffsetMs == other.videoSyncOffsetMs &&
+            monoEnabled == other.monoEnabled &&
+            balance == other.balance &&
+            autoLevelerEnabled == other.autoLevelerEnabled &&
+            tvAmbientClockActive == other.tvAmbientClockActive &&
+            tvSleepTimerMinutes == other.tvSleepTimerMinutes &&
+            tvSleepRemainingSec == other.tvSleepRemainingSec &&
             pauseOnCallEnabled == other.pauseOnCallEnabled &&
             autoDndEnabled == other.autoDndEnabled &&
             nowPlaying == other.nowPlaying &&
@@ -121,6 +146,10 @@ data class PhoneSenderUiState(
             hasAccessibilityVolumeAccess == other.hasAccessibilityVolumeAccess &&
             shizukuMmapSilenceHint == other.shizukuMmapSilenceHint &&
             isReacquiringShizukuAudio == other.isReacquiringShizukuAudio &&
+            shizukuPermReport == other.shizukuPermReport &&
+            isGrantingShizukuPermissions == other.isGrantingShizukuPermissions &&
+            audioAppFilterMode == other.audioAppFilterMode &&
+            audioAppFilterPackages == other.audioAppFilterPackages &&
             diagnostics == other.diagnostics
     }
 
@@ -141,8 +170,17 @@ data class PhoneSenderUiState(
         result = 31 * result + latencyProfile.hashCode()
         result = 31 * result + bitrateKbps
         result = 31 * result + eqPreset.hashCode()
+        result = 31 * result + customEqEnabled.hashCode()
+        result = 31 * result + customEqBandsDb.hashCode()
         result = 31 * result + nightModeDrcEnabled.hashCode()
         result = 31 * result + loudnessEnabled.hashCode()
+        result = 31 * result + videoSyncOffsetMs
+        result = 31 * result + monoEnabled.hashCode()
+        result = 31 * result + balance.hashCode()
+        result = 31 * result + autoLevelerEnabled.hashCode()
+        result = 31 * result + tvAmbientClockActive.hashCode()
+        result = 31 * result + tvSleepTimerMinutes
+        result = 31 * result + tvSleepRemainingSec
         result = 31 * result + pauseOnCallEnabled.hashCode()
         result = 31 * result + autoDndEnabled.hashCode()
         result = 31 * result + (nowPlaying?.hashCode() ?: 0)
@@ -164,6 +202,10 @@ data class PhoneSenderUiState(
         result = 31 * result + hasAccessibilityVolumeAccess.hashCode()
         result = 31 * result + shizukuMmapSilenceHint.hashCode()
         result = 31 * result + isReacquiringShizukuAudio.hashCode()
+        result = 31 * result + (shizukuPermReport?.hashCode() ?: 0)
+        result = 31 * result + isGrantingShizukuPermissions.hashCode()
+        result = 31 * result + audioAppFilterMode.hashCode()
+        result = 31 * result + audioAppFilterPackages.hashCode()
         result = 31 * result + diagnostics.hashCode()
         return result
     }

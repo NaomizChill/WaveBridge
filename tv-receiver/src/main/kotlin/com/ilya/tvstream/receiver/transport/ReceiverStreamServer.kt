@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.core.content.edit
 import com.ilya.tvstream.receiver.R
 import com.ilya.tvstream.receiver.network.LanAddressResolver
+import com.ilya.tvstream.receiver.ui.TvSourceDeviceUi
 import com.ilya.tvstream.shared.protocol.AlbumArtPacket
 import com.ilya.tvstream.shared.protocol.ArbitrationState
 import com.ilya.tvstream.shared.protocol.ArtworkRequestPayload
@@ -35,6 +36,7 @@ import com.ilya.tvstream.shared.protocol.RawFrame
 import com.ilya.tvstream.shared.protocol.RemoteCommandPayload
 import com.ilya.tvstream.shared.protocol.SessionControlAction
 import com.ilya.tvstream.shared.protocol.SessionControlPayload
+import com.ilya.tvstream.shared.protocol.SourcePlatform
 import com.ilya.tvstream.shared.protocol.VolumeControlPayload
 import com.ilya.tvstream.shared.session.ArbitrationOutcome
 import com.ilya.tvstream.shared.session.DeviceArbitrationStateMachine
@@ -65,6 +67,16 @@ interface ReceiverServerCallbacks {
         bitrateKbps: Int,
         codecLabel: String
     )
+    fun onSessionActiveChanged(
+        activeDeviceName: String?,
+        isLan: Boolean,
+        latencyProfile: LatencyProfile,
+        bitrateKbps: Int,
+        codecLabel: String,
+        sourcePlatform: String
+    ) {
+        onSessionActiveChanged(activeDeviceName, isLan, latencyProfile, bitrateKbps, codecLabel)
+    }
     fun onStreamResetNeeded()
     fun onAudioPacketReceived(packet: AudioFramePacket, isLan: Boolean)
     fun onNowPlayingReceived(payload: NowPlayingPayload, cachedArt: ByteArray?)
@@ -73,8 +85,10 @@ interface ReceiverServerCallbacks {
     fun onLyricsReceived(payload: LyricsPayload)
     fun onVolumeControlReceived(payload: com.ilya.tvstream.shared.protocol.VolumeControlPayload)
     fun onHeartbeatUpdated(rttMs: Long, transportLabel: String)
+    fun onRemoteHeartbeatCommands(ping: HeartbeatPayload) {}
     fun onTakeoverPrompt(pendingDeviceName: String?, remainingSec: Int)
     fun onDeviceTrustPrompt(pendingDeviceName: String?, remainingSec: Int) {}
+    fun onTrustedPhonesChanged(count: Int) {}
     fun provideCurrentHeartbeatStats(): HeartbeatPayload
 }
 
@@ -87,6 +101,8 @@ interface TcpDeviceTrustStore {
         return null
     }
     fun revokeTrust(deviceId: String) {}
+    fun trustedDeviceIds(): Set<String> = emptySet()
+    fun clearAll() {}
 }
 
 class SharedPreferencesTcpDeviceTrustStore(
@@ -128,6 +144,22 @@ class SharedPreferencesTcpDeviceTrustStore(
             prefs.edit {
                 putStringSet(key, next)
                 remove(secretKeyFor(deviceId))
+            }
+        }
+    }
+
+    override fun trustedDeviceIds(): Set<String> = synchronized(this) {
+        prefs.getStringSet(key, emptySet()).orEmpty().toSet()
+    }
+
+    override fun clearAll() {
+        synchronized(this) {
+            val ids = prefs.getStringSet(key, emptySet()).orEmpty()
+            val secretKeys = prefs.all.keys.filter { it.startsWith(KEY_TRUST_SECRET_PREFIX) }
+            prefs.edit {
+                remove(key)
+                ids.forEach { remove(secretKeyFor(it)) }
+                secretKeys.forEach { remove(it) }
             }
         }
     }
@@ -347,11 +379,14 @@ class ReceiverStreamServer(
         )
         allConnections.add(conn)
         scope.launch(Dispatchers.IO) {
+            val readScratch = FrameCodec.ReadScratch()
             try {
                 while (isActive && running.get()) {
-                    val frame = FrameCodec.readFrame(bufferedInput) ?: break
-                    conn.lastRxElapsedMs = clockElapsedMs()
-                    dispatchFrame(conn, frame)
+                    val hasFrame = FrameCodec.readNextFrame(bufferedInput, readScratch) { type, payloadBuf, length ->
+                        conn.lastRxElapsedMs = clockElapsedMs()
+                        dispatchFrame(conn, type, payloadBuf, length)
+                    }
+                    if (!hasFrame) break
                 }
             } catch (_: Throwable) {
             } finally {
@@ -360,12 +395,15 @@ class ReceiverStreamServer(
         }
     }
 
-    private fun dispatchFrame(conn: ClientConnection, frame: RawFrame) {
-        when (frame.type) {
-            MsgType.HELLO -> handleHello(conn, ProtocolPayloadCodec.decodeHello(frame.payload))
+    private fun dispatchFrame(conn: ClientConnection, type: MsgType, payloadBuf: ByteArray, length: Int) {
+        when (type) {
+            MsgType.HELLO -> {
+                val payload = if (length == 0) EMPTY_FRAME_BYTES else payloadBuf.copyOf(length)
+                handleHello(conn, ProtocolPayloadCodec.decodeHello(payload))
+            }
             MsgType.AUDIO_FRAME -> {
                 if (conn === currentActiveConn && !conn.superseded) {
-                    val pkt = AudioFramePacket.fromByteArray(frame.payload)
+                    val pkt = AudioFramePacket.fromByteArray(payloadBuf, offset = 0, length = length)
                     val audible = (pkt.flags and AudioFrameFlags.SILENCE_DTX) == 0 && pkt.payload.isNotEmpty()
                     val now = clockElapsedMs()
                     val prev = conn.prevAudioRxElapsedMs
@@ -388,7 +426,8 @@ class ReceiverStreamServer(
             }
             MsgType.NOW_PLAYING -> {
                 if (conn === currentActiveConn && !conn.superseded) {
-                    val np = ProtocolPayloadCodec.decodeNowPlaying(frame.payload)
+                    val payload = if (length == 0) EMPTY_FRAME_BYTES else payloadBuf.copyOf(length)
+                    val np = ProtocolPayloadCodec.decodeNowPlaying(payload)
                     val hash = np.artworkHash
                     val artBytes = hash?.let { h -> synchronized(artworkLru) { artworkLru[h] } }
                     if (hash != null && artBytes == null) {
@@ -400,33 +439,41 @@ class ReceiverStreamServer(
             }
             MsgType.ALBUM_ART -> {
                 if (conn === currentActiveConn && !conn.superseded) {
-                    val pkt = AlbumArtPacket.fromByteArray(frame.payload)
+                    val payload = if (length == 0) EMPTY_FRAME_BYTES else payloadBuf.copyOf(length)
+                    val pkt = AlbumArtPacket.fromByteArray(payload)
                     synchronized(artworkLru) { artworkLru[pkt.artworkHash] = pkt.jpegBytes }
                     callbacks.onArtworkReceived(pkt.artworkHash, pkt.jpegBytes)
                 }
             }
             MsgType.PROFILE_UPDATE -> {
                 if (conn === currentActiveConn && !conn.superseded) {
-                    callbacks.onProfileUpdateReceived(ProtocolPayloadCodec.decodeProfileUpdate(frame.payload))
+                    val payload = if (length == 0) EMPTY_FRAME_BYTES else payloadBuf.copyOf(length)
+                    callbacks.onProfileUpdateReceived(ProtocolPayloadCodec.decodeProfileUpdate(payload))
                 }
             }
             MsgType.LYRICS_UPDATE -> {
                 if (conn === currentActiveConn && !conn.superseded) {
-                    callbacks.onLyricsReceived(ProtocolPayloadCodec.decodeLyricsUpdate(frame.payload))
+                    val payload = if (length == 0) EMPTY_FRAME_BYTES else payloadBuf.copyOf(length)
+                    callbacks.onLyricsReceived(ProtocolPayloadCodec.decodeLyricsUpdate(payload))
                 }
             }
             MsgType.VOLUME_CONTROL -> {
                 if (conn === currentActiveConn && !conn.superseded) {
-                    callbacks.onVolumeControlReceived(ProtocolPayloadCodec.decodeVolumeControl(frame.payload))
+                    val payload = if (length == 0) EMPTY_FRAME_BYTES else payloadBuf.copyOf(length)
+                    callbacks.onVolumeControlReceived(ProtocolPayloadCodec.decodeVolumeControl(payload))
                 }
             }
             MsgType.HEARTBEAT_PING -> {
-                val ping = ProtocolPayloadCodec.decodeHeartbeat(frame.payload)
+                val payload = if (length == 0) EMPTY_FRAME_BYTES else payloadBuf.copyOf(length)
+                val ping = ProtocolPayloadCodec.decodeHeartbeat(payload)
                 val now = clockWallMs()
                 val rtt = if (ping.measuredRttMs >= 0L) {
                     ping.measuredRttMs.coerceIn(0L, 5_000L)
                 } else {
                     (now - ping.clientTimeMs).coerceIn(0L, 5_000L)
+                }
+                if (conn === currentActiveConn && !conn.superseded) {
+                    callbacks.onRemoteHeartbeatCommands(ping)
                 }
                 val stats = callbacks.provideCurrentHeartbeatStats().copy(
                     clientTimeMs = ping.clientTimeMs,
@@ -439,7 +486,8 @@ class ReceiverStreamServer(
                 }
             }
             MsgType.SESSION_CONTROL -> {
-                val ctrl = ProtocolPayloadCodec.decodeSessionControl(frame.payload)
+                val payload = if (length == 0) EMPTY_FRAME_BYTES else payloadBuf.copyOf(length)
+                val ctrl = ProtocolPayloadCodec.decodeSessionControl(payload)
                 if (ctrl.action == SessionControlAction.BYE) {
                     conn.closeNow()
                 }
@@ -453,7 +501,10 @@ class ReceiverStreamServer(
             conn.closeNow()
             return
         }
-        val safeDeviceName = hello.deviceName.trim().ifBlank { "WaveBridge Phone" }.take(48)
+        val normalizedPlatform = SourcePlatform.normalizeWireValue(hello.sourcePlatform)
+        val safeDeviceName = hello.deviceName.trim()
+            .ifBlank { SourcePlatform.fallbackDeviceName(normalizedPlatform) }
+            .take(48)
         val lanHost = lanIpProvider()
 
         var isTrusted = !conn.isLan || tcpTrustStore.isTrusted(hello.deviceId)
@@ -507,6 +558,7 @@ class ReceiverStreamServer(
 
         conn.deviceId = hello.deviceId
         conn.deviceName = safeDeviceName
+        conn.sourcePlatform = normalizedPlatform
         conn.bitrateKbps = hello.bitrateKbps
         conn.latencyProfile = hello.latencyProfile
         conn.codecLabel = AudioQualityPolicy.formatCodecLabel(hello.codec)
@@ -575,7 +627,10 @@ class ReceiverStreamServer(
         val ackState = result.ackState
 
         val provisionedBtSecret = if (!conn.isLan && ackState != ArbitrationState.STANDBY_BUSY) {
-            tcpTrustStore.sharedSecretHex(hello.deviceId) ?: tcpTrustStore.trustWithSecret(hello.deviceId)
+            val existing = tcpTrustStore.sharedSecretHex(hello.deviceId)
+            existing ?: tcpTrustStore.trustWithSecret(hello.deviceId)?.also {
+                callbacks.onTrustedPhonesChanged(trustedPhoneCount())
+            }
         } else {
             null
         }
@@ -686,11 +741,13 @@ class ReceiverStreamServer(
         }
         currentActiveConn = conn
         callbacks.onSessionActiveChanged(
-            activeDeviceName = conn.deviceName ?: context.getString(R.string.tv_phone_fallback_name),
+            activeDeviceName = conn.deviceName
+                ?: context.getString(TvSourceDeviceUi.resolve(conn.sourcePlatform).fallbackDeviceNameRes),
             isLan = conn.isLan,
             latencyProfile = conn.latencyProfile,
             bitrateKbps = conn.bitrateKbps,
-            codecLabel = conn.codecLabel
+            codecLabel = conn.codecLabel,
+            sourcePlatform = conn.sourcePlatform
         )
     }
 
@@ -763,12 +820,14 @@ class ReceiverStreamServer(
                 return
             }
             val trustedId = trustConn.deviceId
-            val trustedName = trustConn.deviceName ?: context.getString(R.string.tv_phone_fallback_name)
+            val trustedName = trustConn.deviceName
+                ?: context.getString(TvSourceDeviceUi.resolve(trustConn.sourcePlatform).fallbackDeviceNameRes)
             if (trustedId.isNullOrBlank()) {
                 trustConn.closeNow()
                 return
             }
             val issuedSecret = tcpTrustStore.trustWithSecret(trustedId)
+            callbacks.onTrustedPhonesChanged(trustedPhoneCount())
             trustConn.authenticatedLanDeviceId = trustedId
 
             val applied = synchronized(arbitrationLock) {
@@ -812,7 +871,13 @@ class ReceiverStreamServer(
                         promoteConnectionLocked(newConn, isFreshSession = true)
                         acceptedConn = newConn
                         grantedSecretHex = tcpTrustStore.sharedSecretHex(newActiveId)
-                            ?: if (!newConn.isLan) tcpTrustStore.trustWithSecret(newActiveId) else null
+                            ?: if (!newConn.isLan) {
+                                tcpTrustStore.trustWithSecret(newActiveId)?.also {
+                                    callbacks.onTrustedPhonesChanged(trustedPhoneCount())
+                                }
+                            } else {
+                                null
+                            }
                     }
                 }
             } else {
@@ -856,7 +921,25 @@ class ReceiverStreamServer(
         currentActiveConn?.send(MsgType.VOLUME_CONTROL, ProtocolPayloadCodec.encodeVolumeControl(payload))
     }
 
-    fun sendByeAndDisconnectActive(reason: String = context.getString(com.ilya.tvstream.receiver.R.string.tv_ctrl_returned_to_phone)) {
+    fun pushImmediateHeartbeat() {
+        val conn = currentActiveConn ?: return
+        val stats = callbacks.provideCurrentHeartbeatStats().copy(
+            transportName = if (conn.isLan) "LAN TCP" else "BT RFCOMM"
+        )
+        conn.send(MsgType.HEARTBEAT_PONG, ProtocolPayloadCodec.encodeHeartbeat(stats))
+    }
+
+    fun trustedPhoneCount(): Int = tcpTrustStore.trustedDeviceIds().size
+
+    fun forgetAllTrustedPhones() {
+        tcpTrustStore.clearAll()
+        if (currentActiveConn?.isLan == true) {
+            sendByeAndDisconnectActive()
+        }
+        callbacks.onTrustedPhonesChanged(0)
+    }
+
+    fun sendByeAndDisconnectActive(reason: String? = null) {
         val conn: ClientConnection
         var becameIdle = false
         var cancelBanner = false
@@ -882,11 +965,13 @@ class ReceiverStreamServer(
             }
         }
 
+        val effectiveReason = reason
+            ?: context.getString(TvSourceDeviceUi.resolve(conn.sourcePlatform).returnedToSourceReasonRes)
         emitDisconnectCallbacks(cancelTrustBanner, cancelBanner, becameIdle)
         conn.sendAndClose(
             MsgType.SESSION_CONTROL,
             ProtocolPayloadCodec.encodeSessionControl(
-                SessionControlPayload(SessionControlAction.BYE, reason)
+                SessionControlPayload(SessionControlAction.BYE, effectiveReason)
             )
         )
     }
@@ -936,7 +1021,14 @@ class ReceiverStreamServer(
             callbacks.onTakeoverPrompt(null, 0)
         }
         if (becameIdle) {
-            callbacks.onSessionActiveChanged(null, isLan = false, latencyProfile = LatencyProfile.MUSIC, bitrateKbps = 0, codecLabel = "-")
+            callbacks.onSessionActiveChanged(
+                activeDeviceName = null,
+                isLan = false,
+                latencyProfile = LatencyProfile.MUSIC,
+                bitrateKbps = 0,
+                codecLabel = "-",
+                sourcePlatform = SourcePlatform.ANDROID
+            )
         }
     }
 
@@ -968,6 +1060,7 @@ class ReceiverStreamServer(
     ) {
         @Volatile var deviceId: String? = null
         @Volatile var deviceName: String? = null
+        @Volatile var sourcePlatform: String = SourcePlatform.ANDROID
         @Volatile var bitrateKbps: Int = 192
         @Volatile var latencyProfile: LatencyProfile = LatencyProfile.MUSIC
         @Volatile var codecLabel: String = "Opus 20ms"
@@ -1050,6 +1143,7 @@ class ReceiverStreamServer(
             runCatching { socket.soTimeout = 0 }
             runCatching { socket.trafficClass = TCP_LOW_DELAY_TRAFFIC_CLASS }
         }
+        private val EMPTY_FRAME_BYTES = ByteArray(0)
         private const val TRUST_PREFS_NAME = "wavebridge_tv_trust"
         private const val DEAD_LINK_TIMEOUT_MS: Long = 10_000L
         private const val UNAUTH_TIMEOUT_MS: Long = 5_000L

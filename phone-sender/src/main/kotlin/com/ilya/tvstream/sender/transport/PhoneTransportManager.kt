@@ -28,6 +28,7 @@ import com.ilya.tvstream.shared.protocol.RawFrame
 import com.ilya.tvstream.shared.protocol.RemoteCommandPayload
 import com.ilya.tvstream.shared.protocol.SessionControlAction
 import com.ilya.tvstream.shared.protocol.SessionControlPayload
+import com.ilya.tvstream.shared.protocol.SourcePlatform
 import com.ilya.tvstream.shared.protocol.VolumeControlPayload
 import java.io.BufferedInputStream
 import java.io.Closeable
@@ -84,6 +85,8 @@ interface TransportConnector {
 interface LanAuthSecretStore {
     fun getSecret(receiverKey: String): String?
     fun saveSecret(receiverKey: String, secretHex: String)
+    fun clearSecret(receiverKey: String) {}
+    fun clearAll() {}
 }
 
 class SharedPreferencesLanAuthSecretStore(
@@ -100,6 +103,24 @@ class SharedPreferencesLanAuthSecretStore(
         if (receiverKey.isBlank() || !ProtocolAuth.isValidSecretHex(secretHex)) return
         synchronized(this) {
             prefs.edit().putString("$KEY_SECRET_PREFIX$receiverKey", secretHex).apply()
+        }
+    }
+
+    override fun clearSecret(receiverKey: String) {
+        if (receiverKey.isBlank()) return
+        synchronized(this) {
+            prefs.edit().remove("$KEY_SECRET_PREFIX$receiverKey").apply()
+        }
+    }
+
+    override fun clearAll() {
+        synchronized(this) {
+            val keys = prefs.all.keys.filter { it.startsWith(KEY_SECRET_PREFIX) }
+            if (keys.isNotEmpty()) {
+                val ed = prefs.edit()
+                keys.forEach { ed.remove(it) }
+                ed.apply()
+            }
         }
     }
 
@@ -253,6 +274,11 @@ class PhoneTransportManager(
     @Volatile private var lastSentArtHash: String? = null
     @Volatile private var lastMeasuredRttMs: Long = -1L
     @Volatile private var hasBtPermission: Boolean = false
+    private val remoteCommandLock = Any()
+    private var pendingSleepCommandSeq: Long = 0L
+    private var pendingSleepCommandMinutes: Int? = null
+    private var pendingAmbientCommandSeq: Long = 0L
+    private var pendingAmbientCommandActive: Boolean? = null
 
     fun configure(
         mode: TransportModeSetting,
@@ -277,6 +303,7 @@ class PhoneTransportManager(
 
     fun startConnecting() {
         stop(DisconnectReason.USER_STOP, sendBye = false)
+        resetRemoteHeartbeatCommands()
         val gen = connectionGeneration.incrementAndGet()
         active.set(true)
         sessionActivated.set(false)
@@ -291,6 +318,7 @@ class PhoneTransportManager(
         active.set(false)
         sessionActivated.set(false)
         handoverInProgress = false
+        resetRemoteHeartbeatCommands()
 
         val pending = pendingConnectClosable
         pendingConnectClosable = null
@@ -330,6 +358,56 @@ class PhoneTransportManager(
         if (audioChannel.trySend(packet).isFailure) {
             onAudioPacketConsumed(packet)
         }
+    }
+
+    fun sendRemoteTvSleepCommand(minutes: Int) {
+        val safeMinutes = if (minutes <= 0) 0 else minutes.coerceIn(1, 240)
+        synchronized(remoteCommandLock) {
+            pendingSleepCommandSeq++
+            pendingSleepCommandMinutes = safeMinutes
+        }
+        sendImmediateHeartbeatPing()
+    }
+
+    fun sendRemoteTvAmbientCommand(activeClock: Boolean) {
+        synchronized(remoteCommandLock) {
+            pendingAmbientCommandSeq++
+            pendingAmbientCommandActive = activeClock
+        }
+        sendImmediateHeartbeatPing()
+    }
+
+    fun resetStoredPairingSecrets(receiverName: String? = null, lanHost: String? = null) {
+        if (!receiverName.isNullOrBlank() || !lanHost.isNullOrBlank()) {
+            authSecretStore.clearSecret(secretStoreKey(receiverName, lanHost))
+        } else {
+            authSecretStore.clearAll()
+        }
+    }
+
+    private fun resetRemoteHeartbeatCommands() {
+        synchronized(remoteCommandLock) {
+            pendingSleepCommandSeq = 0L
+            pendingSleepCommandMinutes = null
+            pendingAmbientCommandSeq = 0L
+            pendingAmbientCommandActive = null
+        }
+    }
+
+    private fun sendImmediateHeartbeatPing() {
+        if (!active.get() || !sessionActivated.get()) return
+        controlChannel.trySend(RawFrame(MsgType.HEARTBEAT_PING, ProtocolPayloadCodec.encodeHeartbeat(buildHeartbeatPing())))
+    }
+
+    private fun buildHeartbeatPing(): HeartbeatPayload = synchronized(remoteCommandLock) {
+        HeartbeatPayload(
+            clientTimeMs = clockWallMs(),
+            measuredRttMs = lastMeasuredRttMs,
+            tvSleepCommandSeq = pendingSleepCommandSeq,
+            tvSleepCommandMinutes = pendingSleepCommandMinutes,
+            tvAmbientCommandSeq = pendingAmbientCommandSeq,
+            tvAmbientCommandActive = pendingAmbientCommandActive
+        )
     }
 
     fun sendNowPlaying(payload: NowPlayingPayload, artBytes: ByteArray?) {
@@ -421,7 +499,8 @@ class PhoneTransportManager(
                 codec = effectiveCodec,
                 bitrateKbps = bitrateKbps,
                 latencyProfile = latencyProfile,
-                isHandover = false
+                isHandover = false,
+                sourcePlatform = SourcePlatform.ANDROID
             )
             link.writeBlocking(FrameCodec.encode(MsgType.HELLO, ProtocolPayloadCodec.encodeHello(hello)))
 
@@ -524,7 +603,7 @@ class PhoneTransportManager(
         heartbeatJob = scope.launch(Dispatchers.IO) {
             while (isActive && active.get() && connectionGeneration.get() == gen) {
                 delay(1_000L)
-                val ping = HeartbeatPayload(clientTimeMs = clockWallMs(), measuredRttMs = lastMeasuredRttMs)
+                val ping = buildHeartbeatPing()
                 controlChannel.trySend(RawFrame(MsgType.HEARTBEAT_PING, ProtocolPayloadCodec.encodeHeartbeat(ping)))
                 val silentMs = clockElapsedMs() - lastRxElapsed
                 if (silentMs > DEAD_LINK_TIMEOUT_MS) {
@@ -680,7 +759,8 @@ class PhoneTransportManager(
             codec = upgradeCodec,
             bitrateKbps = bitrateKbps,
             latencyProfile = latencyProfile,
-            isHandover = true
+            isHandover = true,
+            sourcePlatform = SourcePlatform.ANDROID
         )
         if (!tcpLink.writeBlocking(FrameCodec.encode(MsgType.HELLO, ProtocolPayloadCodec.encodeHello(hello)))) {
             tcpLink.close()
@@ -763,18 +843,20 @@ class PhoneTransportManager(
 
     internal fun audioOverflowCountForTest(): Long = audioOverflowCount.get()
 
-    private fun secretStoreKey(receiverName: String?, host: String?): String {
-        val cleanName = receiverName?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-        val cleanHost = host?.trim()?.takeIf { it.isNotEmpty() }
-        return when {
-            cleanName != null && cleanHost != null -> "pair:$cleanName@$cleanHost"
-            cleanHost != null -> "host:$cleanHost"
-            cleanName != null -> "name:$cleanName"
-            else -> "default"
-        }
-    }
+    private fun secretStoreKey(receiverName: String?, host: String?): String =
+        Companion.secretStoreKey(receiverName, host)
 
     companion object {
+        internal fun secretStoreKey(receiverName: String?, host: String?): String {
+            val cleanName = receiverName?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            val cleanHost = host?.trim()?.takeIf { it.isNotEmpty() }
+            return when {
+                cleanName != null && cleanHost != null -> "pair:$cleanName@$cleanHost"
+                cleanHost != null -> "host:$cleanHost"
+                cleanName != null -> "name:$cleanName"
+                else -> "default"
+            }
+        }
         val SERVICE_UUID: UUID = UUID.fromString("7d8e9a10-4b2c-4f31-9a8d-2c5e7b1048f2")
         const val AUDIO_CHANNEL_CAPACITY: Int = 128
         const val LAN_TCP_SOCKET_BUFFER_BYTES: Int = 256 * 1024

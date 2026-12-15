@@ -1,0 +1,23 @@
+WaveBridge streams Android phone audio, artwork, synchronized lyrics, and media controls to Android TV or Google TV devices over local Wi-Fi / Ethernet (TCP port 47820) or Bluetooth RFCOMM.
+
+Audio & Sync
+• Music (~160 ms target buffer) and Video Lip-Sync (40 ms on Wi-Fi / LAN, 60 ms on Bluetooth, fine-tunable from -20 to +160 ms)
+• Opus (128 / 192 / 256 kbps) or 1536 kbps 16-bit 48 kHz lossless PCM over Wi-Fi / LAN
+• Adaptive jitter buffer and -69 dBFS silence DTX gating
+
+Phone Capture
+• Standard MediaProjection system audio capture
+• Optional silent capture mode via Shizuku AudioPolicy (mutes phone speakers while streaming)
+• Per-app audio filter (All media, Selected only, Exclude apps), Auto-DND, 1×1 widget, per-TV home shortcuts, and Quick Settings tile
+
+TV Receiver & DSP
+• 48 kHz PCM DSP with 4 presets + 5-band custom EQ, Mono fold-down, L-R balance, Auto-Leveler, Loudness, and 3:1 Night DRC
+• Track artwork theme palette, embedded & LRCLIB synced lyrics, 12-band FFT visualizer, OLED clock ambient mode, and sleep timer
+• Source-aware TV icons and labels for Android, Windows, Steam Deck, Linux, and macOS senders
+• Local Trust-on-First-Use (TOFU) pairing confirmation + HMAC-SHA256 verification and QR quick-connect (wavebridge://connect)
+
+Install & Updates
+Requires two companion APKs: WaveBridge (Phone) on Android 10+ and WaveBridge TV on Android TV 10+.
+For PC or handheld streaming (Windows, Linux / SteamOS, experimental macOS), use WaveBridge Desktop with WaveBridge TV: https://github.com/NaomizChill/WaveBridge-Desktop
+Open source, zero Google Play Services, zero analytics or ads.
+Repository & Releases: https://github.com/NaomizChill/WaveBridge

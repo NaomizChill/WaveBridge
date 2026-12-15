@@ -5,7 +5,11 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.ParcelFileDescriptor
 import com.ilya.tvstream.sender.audio.OpusEncoderEngine
+import com.ilya.tvstream.sender.capture.AudioAppFilterMode
+import com.ilya.tvstream.sender.capture.AudioAppFilterResolver
 import com.ilya.tvstream.sender.capture.AudioCaptureController
+import com.ilya.tvstream.sender.capture.ResolvedAudioAppFilter
+import com.ilya.tvstream.sender.shizuku.ShizukuAudioUserService
 import com.ilya.tvstream.shared.protocol.AudioCodecMode
 import com.ilya.tvstream.shared.protocol.AudioFrameFlags
 import com.ilya.tvstream.shared.protocol.AudioFramePacket
@@ -422,5 +426,244 @@ class PhoneAudioCaptureTest {
         assertEquals(6006.toShort(), updated20)
 
         controller.stop()
+    }
+
+    class FakeMixingRule {
+        companion object {
+            @JvmField val RULE_MATCH_ATTRIBUTE_USAGE = 1
+            @JvmField val RULE_MATCH_UID = 4
+            @JvmField val RULE_EXCLUDE_UID = 32772
+        }
+    }
+
+    open class FakeMixingRuleBuilder {
+        val usages = mutableListOf<Int>()
+        val matchedUids = mutableListOf<Int>()
+        val excludedUids = mutableListOf<Int>()
+        var privAllowed = false
+
+        fun addRule(attr: android.media.AudioAttributes, rule: Int) {
+            usages += attr.usage
+        }
+
+        fun allowPrivilegedPlaybackCapture(allow: Boolean) {
+            privAllowed = allow
+        }
+
+        open fun addMixRule(rule: Int, prop: Any) {
+            when (rule) {
+                FakeMixingRule.RULE_MATCH_UID -> matchedUids += (prop as Int)
+                FakeMixingRule.RULE_EXCLUDE_UID -> excludedUids += (prop as Int)
+                else -> throw IllegalArgumentException("Unexpected rule $rule")
+            }
+        }
+
+        open fun excludeMixRule(rule: Int, prop: Any) {
+            require(rule == FakeMixingRule.RULE_MATCH_UID)
+            excludedUids += (prop as Int)
+        }
+    }
+
+    class LegacyExcludeOnlyBuilder {
+        val usages = mutableListOf<Int>()
+        val excludedViaAddMix = mutableListOf<Int>()
+
+        fun addRule(attr: android.media.AudioAttributes, rule: Int) {
+            usages += attr.usage
+        }
+
+        fun addMixRule(rule: Int, prop: Any) {
+            if (rule == FakeMixingRule.RULE_EXCLUDE_UID) {
+                excludedViaAddMix += (prop as Int)
+            }
+        }
+    }
+
+    class NoUidApiBuilder {
+        fun addRule(attr: android.media.AudioAttributes, rule: Int) {}
+    }
+
+    @Test
+    fun perAppAudioFilterResolverHandlesIncludeExcludeAndDynamicReinstallUids() {
+        val currentUids = mutableMapOf(
+            "ru.yandex.music" to 10205,
+            "org.telegram.messenger" to 10310
+        )
+
+        assertEquals(
+            ResolvedAudioAppFilter.AllMedia,
+            AudioAppFilterResolver.resolveForCapture(AudioAppFilterMode.ALL_MEDIA, setOf("ru.yandex.music")) {
+                currentUids[it]
+            }
+        )
+
+        // Include mode with valid and missing/uninstalled package resolves live UID
+        val includeResolved = AudioAppFilterResolver.resolveForCapture(
+            AudioAppFilterMode.INCLUDE_SELECTED,
+            setOf("ru.yandex.music", "com.uninstalled.player")
+        ) { currentUids[it] }
+        assertEquals(ResolvedAudioAppFilter.IncludeUids(intArrayOf(10205)), includeResolved)
+
+        // Simulating app reinstall changing UID resolves fresh UID automatically
+        currentUids["ru.yandex.music"] = 10999
+        val reinstalledResolved = AudioAppFilterResolver.resolveForCapture(
+            AudioAppFilterMode.INCLUDE_SELECTED,
+            setOf("ru.yandex.music")
+        ) { currentUids[it] }
+        assertEquals(ResolvedAudioAppFilter.IncludeUids(intArrayOf(10999)), reinstalledResolved)
+
+        // Empty or all-uninstalled in INCLUDE mode fails safely as InvalidEmptySelection
+        val emptyInclude = AudioAppFilterResolver.resolveForCapture(
+            AudioAppFilterMode.INCLUDE_SELECTED,
+            setOf("com.gone.app")
+        ) { currentUids[it] }
+        assertTrue(emptyInclude is ResolvedAudioAppFilter.InvalidEmptySelection)
+        assertEquals(listOf("com.gone.app"), (emptyInclude as ResolvedAudioAppFilter.InvalidEmptySelection).missingPackages)
+
+        // Empty or uninstalled in EXCLUDE mode degrades cleanly to AllMedia
+        assertEquals(
+            ResolvedAudioAppFilter.AllMedia,
+            AudioAppFilterResolver.resolveForCapture(AudioAppFilterMode.EXCLUDE_SELECTED, setOf("com.gone.app")) {
+                currentUids[it]
+            }
+        )
+        assertEquals(
+            ResolvedAudioAppFilter.ExcludeUids(intArrayOf(10310)),
+            AudioAppFilterResolver.resolveForCapture(AudioAppFilterMode.EXCLUDE_SELECTED, setOf("org.telegram.messenger")) {
+                currentUids[it]
+            }
+        )
+    }
+
+    @Test
+    fun audioCaptureControllerPlanSeparatesIncludeAndExcludeUidsAndGuardsEmptySelection() {
+        val (incA, excA) = AudioCaptureController.computeMediaProjectionFilterPlan(
+            ResolvedAudioAppFilter.IncludeUids(intArrayOf(10200, 10200, 10201))
+        )
+        assertEquals(listOf(10200, 10201), incA.toList())
+        assertTrue(excA.isEmpty())
+
+        val (incB, excB) = AudioCaptureController.computeMediaProjectionFilterPlan(
+            ResolvedAudioAppFilter.ExcludeUids(intArrayOf(10300, 10300))
+        )
+        assertTrue(incB.isEmpty())
+        assertEquals(listOf(10300), excB.toList())
+
+        val errors = mutableListOf<String>()
+        val controller = AudioCaptureController(
+            onEncodedPacket = {},
+            onCaptureError = { errors += it }
+        )
+        val dummyProjection = org.robolectric.shadow.api.Shadow.newInstanceOf(
+            android.media.projection.MediaProjection::class.java
+        )
+        controller.startMediaProjectionCapture(
+            dummyProjection,
+            ResolvedAudioAppFilter.InvalidEmptySelection(listOf("com.missing.app"))
+        )
+        assertEquals(1, errors.size)
+        assertEquals(listOf<Int>(), AudioCaptureController.computeMediaProjectionFilterPlan(ResolvedAudioAppFilter.AllMedia).first.toList())
+        controller.stop()
+    }
+
+    @Test
+    fun shizukuConfigureMixingRuleAppliesIncludeExcludeLegacyAndFallbackCleanly() {
+        val svc = ShizukuAudioUserService()
+
+        // Include mode
+        val incBuilder = FakeMixingRuleBuilder()
+        val incOutcome = svc.configureMixingRuleBuilder(
+            ruleBuilder = incBuilder,
+            mixingRuleClass = FakeMixingRule::class.java,
+            mixingRuleBuilderClass = FakeMixingRuleBuilder::class.java,
+            filterMode = ShizukuAudioUserService.FILTER_MODE_INCLUDE,
+            targetUids = intArrayOf(10205, 10205, 10209)
+        )
+        assertEquals(ShizukuAudioUserService.MixingRuleStatus.APPLIED, incOutcome.status)
+        assertTrue(incBuilder.privAllowed)
+        assertEquals(listOf(10205, 10209), incBuilder.matchedUids)
+        assertTrue(incBuilder.excludedUids.isEmpty())
+
+        // Exclude mode (Android 10-16 excludeMixRule(RULE_MATCH_UID, uid))
+        val excBuilder = FakeMixingRuleBuilder()
+        val excOutcome = svc.configureMixingRuleBuilder(
+            ruleBuilder = excBuilder,
+            mixingRuleClass = FakeMixingRule::class.java,
+            mixingRuleBuilderClass = FakeMixingRuleBuilder::class.java,
+            filterMode = ShizukuAudioUserService.FILTER_MODE_EXCLUDE,
+            targetUids = intArrayOf(10310, 10311)
+        )
+        assertEquals(ShizukuAudioUserService.MixingRuleStatus.APPLIED, excOutcome.status)
+        assertEquals(listOf(10310, 10311), excBuilder.excludedUids)
+        assertTrue(excBuilder.matchedUids.isEmpty())
+
+        // Exclude mode legacy fallback to addMixRule(RULE_EXCLUDE_UID, uid) when excludeMixRule missing
+        val legacyBuilder = LegacyExcludeOnlyBuilder()
+        val legacyOutcome = svc.configureMixingRuleBuilder(
+            ruleBuilder = legacyBuilder,
+            mixingRuleClass = FakeMixingRule::class.java,
+            mixingRuleBuilderClass = LegacyExcludeOnlyBuilder::class.java,
+            filterMode = ShizukuAudioUserService.FILTER_MODE_EXCLUDE,
+            targetUids = intArrayOf(10400)
+        )
+        assertEquals(ShizukuAudioUserService.MixingRuleStatus.APPLIED, legacyOutcome.status)
+        assertEquals(listOf(10400), legacyBuilder.excludedViaAddMix)
+
+        // Include mode with empty UIDs fails closed
+        val emptyIncOutcome = svc.configureMixingRuleBuilder(
+            ruleBuilder = FakeMixingRuleBuilder(),
+            mixingRuleClass = FakeMixingRule::class.java,
+            mixingRuleBuilderClass = FakeMixingRuleBuilder::class.java,
+            filterMode = ShizukuAudioUserService.FILTER_MODE_INCLUDE,
+            targetUids = intArrayOf()
+        )
+        assertEquals(ShizukuAudioUserService.MixingRuleStatus.FAILED, emptyIncOutcome.status)
+
+        // ROM lacking UID rules falls back safely in EXCLUDE mode instead of crashing, and fails closed in INCLUDE mode
+        val noUidFallback = svc.configureMixingRuleBuilder(
+            ruleBuilder = NoUidApiBuilder(),
+            mixingRuleClass = FakeMixingRule::class.java,
+            mixingRuleBuilderClass = NoUidApiBuilder::class.java,
+            filterMode = ShizukuAudioUserService.FILTER_MODE_EXCLUDE,
+            targetUids = intArrayOf(10500)
+        )
+        assertEquals(ShizukuAudioUserService.MixingRuleStatus.FALLBACK_ALL_MEDIA, noUidFallback.status)
+
+        val noUidIncludeFail = svc.configureMixingRuleBuilder(
+            ruleBuilder = NoUidApiBuilder(),
+            mixingRuleClass = FakeMixingRule::class.java,
+            mixingRuleBuilderClass = NoUidApiBuilder::class.java,
+            filterMode = ShizukuAudioUserService.FILTER_MODE_INCLUDE,
+            targetUids = intArrayOf(10500)
+        )
+        assertEquals(ShizukuAudioUserService.MixingRuleStatus.FAILED, noUidIncludeFail.status)
+
+        // Android 16 caps allowPrivilegedPlaybackCapture(true) at <=16 kHz: verify fallback retries without it
+        val unprivilegedBuilder = FakeMixingRuleBuilder()
+        val unprivOutcome = svc.configureMixingRuleBuilder(
+            ruleBuilder = unprivilegedBuilder,
+            mixingRuleClass = FakeMixingRule::class.java,
+            mixingRuleBuilderClass = FakeMixingRuleBuilder::class.java,
+            filterMode = ShizukuAudioUserService.FILTER_MODE_INCLUDE,
+            targetUids = intArrayOf(10312),
+            requestPrivilegedCapture = false
+        )
+        assertEquals(ShizukuAudioUserService.MixingRuleStatus.APPLIED, unprivOutcome.status)
+        assertTrue(!unprivilegedBuilder.privAllowed)
+        assertEquals(listOf(10312), unprivilegedBuilder.matchedUids)
+
+        val attempts = mutableListOf<Boolean>()
+        val (fallbackMix, fallbackErr) = svc.buildAudioMixWithPrivilegedFallback { privileged ->
+            attempts.add(privileged)
+            if (privileged) {
+                throw java.lang.reflect.InvocationTargetException(
+                    IllegalArgumentException("Privileged audio capture sample rate 48000 can not be over 16000kHz")
+                )
+            }
+            "mix-48khz" to null
+        }
+        assertEquals(listOf(true, false), attempts)
+        assertEquals("mix-48khz", fallbackMix)
+        assertNull(fallbackErr)
     }
 }
